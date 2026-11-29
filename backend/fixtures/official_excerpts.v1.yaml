@@ -1,0 +1,166 @@
+version: "delhi-revenue.2026-11-29.v1"
+# “reviewed” records a check of the excerpt, locator, and scope against the cited
+# official source. It does not imply departmental endorsement or a legal opinion.
+# Unknown publication/effective dates are omitted. A website footer's last-update
+# date, a PDF creation timestamp, and a date in a filename do not establish them.
+# These passages explain the workflow. Requirements are defined in registry.v2.yaml.
+excerpts:
+  - id: delhi-income-family-proof
+    service: income_certificate
+    scope: delhi
+    source_title: "Delhi e-District — Guidelines for Issuance of Income Certificate, v1.2"
+    source_url: "https://edistrict.delhi.gov.in/Public/ViewUploadScanDocumentTemplate?q=riKGp6qbpouao2hGbLw4dJUtjAFtwDFpZutrIuogId0%3D"
+    section: "Page 1, Documents to be attached with the Application Form, item 6"
+    checked_on: "2026-11-29"
+    review_status: reviewed
+    source_type: guideline
+    topic: salary_slip
+    position: family_income_proof
+    excerpt: "Family Income Proof (Salary slips wherever applicable)"
+    proof_items: [salary slip, payslip, वेतन पर्ची, சம்பளச் சீட்டு]
+    keywords: [income proof, salary slip, family income, salary certificate, वेतन पर्ची, tankhwa]
+    answer:
+      en: "The guideline asks for proof of your family’s income. It lists payslips where they apply. It does not name a specific substitute for self-employed applicants."
+      hi: "दिशानिर्देश में परिवार की आय का प्रमाण माँगा गया है। वेतन पर्ची वहीं माँगी गई है जहाँ वह लागू हो। अपना काम करने वालों के लिए यहाँ कोई खास विकल्प नहीं बताया गया है।"
+      ta: "வழிகாட்டி குடும்ப வருமானத்திற்குச் சான்று கேட்கிறது. சம்பளச் சீட்டு பொருந்தும் இடங்களில் மட்டுமே குறிப்பிடப்பட்டுள்ளது. சுயதொழில் செய்பவர்கள் அதற்குப் பதிலாக எந்த ஆவணத்தைத் தரலாம் என்று இங்கு குறிப்பிடவில்லை."
+
+  - id: delhi-income-self-attestation
+    service: income_certificate
+    scope: delhi
+    source_title: "Delhi Divisional Commissioner — Office Order F.No.87/27/CCS/2015/Misc./2688–2697"
+    source_url: "https://edistrict.delhi.gov.in/Downloads/Abstract/CabinateNote20151126.pdf"
+    section: "Page 1, preamble and clause 2; page 2, clause 11; page 8, Annexure I, Income, SOP item 1"
+    publication_date: "2015-11-26"
+    effective_date: "2015-12-01"
+    checked_on: "2026-11-29"
+    review_status: reviewed
+    source_type: order
+    topic: attestation
+    position: self_attestation
+    applicability: "Delhi Revenue certificate applications received from 1 December 2015. The annexure expressly includes income certificates."
+    review_note: "The order supersedes prior orders on the subject. The undated Revenue service-page instruction conflicts with clause 2. The e-District guideline's counter checks and original declaration concern verification and filing."
+    excerpt: "Self attested documents shall be acceptable henceforth."
+    keywords: [gazetted officer, attest, attested copies, self attestation, signature, सत्यापन, rajpatrit adhikari]
+    answer:
+      en: "You can sign your own document copies. The Delhi Revenue order removes the requirement for a gazetted officer to attest them."
+      hi: "आप दस्तावेज़ों की प्रतियों पर खुद हस्ताक्षर कर सकते हैं। दिल्ली राजस्व विभाग के आदेश के अनुसार राजपत्रित अधिकारी से अटेस्ट करवाने की ज़रूरत नहीं है।"
+      ta: "ஆவண நகல்களில் நீங்களே கையொப்பமிடலாம். தில்லி வருவாய்த் துறை ஆணையின்படி அரசிதழ் பதிவு பெற்ற அதிகாரியின் சான்றொப்பம் தேவையில்லை."
+
+  - id: delhi-income-officer-attestation
+    service: income_certificate
+    scope: delhi
+    source_title: "Delhi Department of Revenue — Income Certificate"
+    source_url: "https://revenue.delhi.gov.in/revenue/income-certificate"
+    section: "Section 1, What documents are required?, IMPORTANT note"
+    checked_on: "2026-11-29"
+    review_status: reviewed
+    source_type: service_page
+    topic: attestation
+    position: officer_attestation
+    review_note: "The page does not identify an order or give this instruction an effective date. The 26 November 2015 Revenue order expressly addresses this service and this question."
+    excerpt: "All documents needs to be attested by Gazetted Officer."
+    keywords: [gazetted officer, attestation, officer signature, अधिकारी]
+    answer:
+      en: "The Revenue service page asks for a gazetted officer’s signature on document copies."
+      hi: "राजस्व विभाग के सेवा पेज पर दस्तावेज़ों की प्रतियों पर राजपत्रित अधिकारी के हस्ताक्षर माँगे गए हैं।"
+      ta: "வருவாய்த் துறையின் சேவைப் பக்கம் ஆவண நகல்களுக்கு அரசிதழ் பதிவு பெற்ற அதிகாரியின் சான்றொப்பத்தைக் கேட்கிறது."
+
+  - id: delhi-income-originals
+    service: income_certificate
+    scope: delhi
+    source_title: "Delhi e-District — Guidelines for Issuance of Income Certificate, v1.2"
+    source_url: "https://edistrict.delhi.gov.in/Public/ViewUploadScanDocumentTemplate?q=riKGp6qbpouao2hGbLw4dJUtjAFtwDFpZutrIuogId0%3D"
+    section: "Page 1, Important Note, first and second bullets"
+    checked_on: "2026-11-29"
+    review_status: reviewed
+    source_type: guideline
+    topic: originals
+    position: distinguish_originals
+    excerpt: "Physical verification of some documents may be necessary at the counter … original declaration has to be submitted"
+    review_note: "The next bullet instructs online applicants to upload a scan of the declaration and deliver its original in person or by speed/registered post with the application/acknowledgement number. It does not require all original documents to be surrendered."
+    keywords: [original, physical verification, counter, self-declaration, असली, मूल, जाँच]
+    when_answering_attestation:
+      en: "For online filing, provide the original signed declaration. Some documents may still need a counter check."
+      hi: "ऑनलाइन आवेदन में हस्ताक्षर की हुई घोषणा की मूल प्रति भी देनी होती है। कुछ कागज़ों की जाँच काउंटर पर हो सकती है।"
+      ta: "இணையத்தில் விண்ணப்பிக்கும்போது கையொப்பமிட்ட சுய அறிவிப்பின் அசலையும் சமர்ப்பிக்க வேண்டும். சில ஆவணங்களை நேரில் சரிபார்க்கலாம்."
+    answer:
+      en: "Some documents may need a counter check even if you apply online. Upload your signed declaration and deliver its original to the SDM, Tehsildar or citizen service centre in person or by speed or registered post. Include your application or acknowledgement number."
+      hi: "ऑनलाइन आवेदन में भी कुछ कागज़ों की जाँच काउंटर पर हो सकती है। हस्ताक्षर की हुई घोषणा अपलोड करें। उसकी मूल प्रति आवेदन या पावती नंबर के साथ एसडीएम, तहसीलदार या नागरिक सेवा केंद्र में दें। स्पीड पोस्ट या रजिस्टर्ड डाक से भी भेज सकते हैं।"
+      ta: "இணையத்தில் விண்ணப்பித்தாலும் சில ஆவணங்களை நேரில் சரிபார்க்கலாம். கையொப்பமிட்ட சுய அறிவிப்பைப் பதிவேற்றுங்கள். அதன் அசலை விண்ணப்ப எண் அல்லது ஒப்புகை எண்ணுடன் எஸ்.டி.எம்., வட்டாட்சியர் அல்லது குடிமக்கள் சேவை மையத்துக்கு நேரிலோ விரைவு அல்லது பதிவு அஞ்சலிலோ அனுப்புங்கள்."
+
+  - id: delhi-income-present-address
+    service: income_certificate
+    scope: delhi
+    source_title: "Delhi Revenue Department — Application Form, Income Certificate"
+    source_url: "https://cdn.s3waas.gov.in/s3f2201f5191c4e92cc5af043eebfd0946/uploads/2026/10/17919677739312.pdf"
+    section: "Page 1, Beneficiary Details, item 10 (Present Address)"
+    publication_date: "2026-10-14"
+    checked_on: "2026-11-29"
+    review_status: reviewed
+    source_type: form
+    topic: present_address
+    position: residential_locality
+    excerpt: "Present Address"
+    review_note: "The official catalogue https://dmolddelhi.delhi.gov.in/form-2/ dates this posting. The form itself is headed Revenue Department, Govt. of NCT of Delhi and has blank locality, village/town, subdivision, and district fields."
+    keywords: [address, area, locality, subdivision, district, इलाका, पता]
+    answer:
+      en: "The form asks where you live now, including your locality, revenue subdivision and district."
+      hi: "फ़ॉर्म में आपका मौजूदा पता पूछा गया है। इसमें आपके इलाके, राजस्व उपखंड और ज़िले का नाम आता है।"
+      ta: "விண்ணப்பத்தில் உங்கள் தற்போதைய முகவரியுடன் பகுதி, வருவாய் உட்கோட்டம் மற்றும் மாவட்டத்தின் பெயர்களைக் கேட்கிறார்கள்."
+
+  - id: delhi-income-family-total
+    service: income_certificate
+    scope: delhi
+    source_title: "Delhi Revenue Department — Application Form, Income Certificate"
+    source_url: "https://cdn.s3waas.gov.in/s3f2201f5191c4e92cc5af043eebfd0946/uploads/2026/10/17919677739312.pdf"
+    section: "Page 2, item 16(a) monthly total and item 16(b) annual total"
+    publication_date: "2026-10-14"
+    checked_on: "2026-11-29"
+    review_status: reviewed
+    source_type: form
+    topic: form_fields
+    position: annual_family_income
+    excerpt: "Total Annual Family Income from all sources"
+    keywords: [whole family, annual family income, yearly total, सालाना, परिवार की कुल आय]
+    answer:
+      en: "The form asks separately for the family’s monthly and yearly totals. The yearly figure includes income from every source for the whole family."
+      hi: "फ़ॉर्म में परिवार की मासिक और सालाना आय अलग-अलग पूछी गई हैं। सालाना रकम में पूरे परिवार की सभी स्रोतों से हुई कमाई शामिल है।"
+      ta: "விண்ணப்பம் குடும்பத்தின் மாத வருமானத்தையும் ஆண்டு வருமானத்தையும் தனித்தனியாகக் கேட்கிறது. ஆண்டு வருமானத்தில் குடும்பத்தினர் அனைவரும் எல்லா வழிகளிலும் ஈட்டிய தொகையும் அடங்கும்."
+
+  - id: delhi-burari-north
+    service: income_certificate
+    scope: delhi.north.burari
+    source_title: "Delhi Department of Revenue — List of Villages"
+    source_url: "https://revenue.delhi.gov.in/revenue/list-villages"
+    section: "District and Sub-Division Wise Village, row 3, District and Sub-Division columns"
+    checked_on: "2026-11-29"
+    review_status: reviewed
+    source_type: jurisdiction
+    topic: jurisdiction
+    position: burari_in_north
+    excerpt: "North | Burari"
+    review_note: "Adjacent cells in row 3. Cross-checked against the North district's official subdivision list at https://dmnorth.delhi.gov.in/tehsil/."
+    keywords: [Burari, North Delhi, subdivision, revenue district, बुराड़ी, बुरारी]
+    answer:
+      en: "Delhi Revenue lists Burari as a subdivision of North district."
+      hi: "दिल्ली राजस्व विभाग की सूची में बुराड़ी, उत्तर ज़िले का एक उपखंड है।"
+      ta: "தில்லி வருவாய்த் துறையின் பட்டியல்படி புராரி வடக்கு மாவட்டத்தின் ஓர் உட்கோட்டம்."
+
+  - id: delhi-obc-family-proof
+    service: obc_certificate
+    scope: delhi
+    source_title: "Delhi Department of Revenue — OBC Certificate"
+    source_url: "https://revenue.delhi.gov.in/revenue/obc-certificate"
+    section: "Section 1, What documents are required?, family income proof bullet"
+    checked_on: "2026-11-29"
+    review_status: reviewed
+    source_type: service_page
+    topic: salary_slip
+    position: obc_income_examples
+    excerpt: "Family income proof(ITR/Salary Slip/Form-16 etc.)"
+    proof_items: [ITR, income tax return, salary slip, payslip, Form 16, आयकर रिटर्न, वेतन पर्ची, फ़ॉर्म 16, சம்பளச் சீட்டு, படிவம் 16]
+    keywords: [family income proof, salary slip, ITR, Form 16, वेतन पर्ची]
+    answer:
+      en: "For the OBC certificate, the Revenue page lists an income tax return, payslip or Form 16 as examples of family income proof."
+      hi: "ओबीसी प्रमाणपत्र के पेज पर पारिवारिक आय के प्रमाण के उदाहरणों में आयकर रिटर्न, वेतन पर्ची और फ़ॉर्म 16 दिए गए हैं।"
+      ta: "ஓபிசி சான்றிதழுக்கான பக்கத்தில் குடும்ப வருமானச் சான்றின் எடுத்துக்காட்டுகளாக வருமான வரிக் கணக்கு, சம்பளச் சீட்டு, படிவம் 16 ஆகியவை குறிப்பிடப்பட்டுள்ளன."
