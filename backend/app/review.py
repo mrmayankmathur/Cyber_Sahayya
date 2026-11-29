@@ -9,6 +9,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.completion import completion_clip
 from app.dialogue import display_value, localized
 from app.models import (
     ApplicationStatus,
@@ -50,7 +51,10 @@ def _review_payload(session: DemoSession) -> dict[str, Any]:
         "locale": session.locale,
         "service_id": service_id,
         "jurisdiction_id": jurisdiction_id,
+        "area": {"district": workflow.district, "subdivision": workflow.subdivision} if routed else {},
         "checklist": checklist,
+        "official_coverage": [note.model_dump() for note in workflow.official_coverage] if routed else [],
+        "document_guidance": [note.model_dump() for note in workflow.document_guidance] if routed else [],
         "complete": routed and not missing,
         "missing_fields": missing,
         "field_mapping": mapping,
@@ -80,7 +84,7 @@ def approval_question(locale: str | None) -> str:
                      "இந்த விண்ணப்ப வரைவுக்கு ஒப்புதல் அளிக்கிறீர்களா?")
 
 
-def review_summary(payload: dict) -> str:
+def review_summary(payload: dict, *, generated: bool = False) -> str:
     locale = payload["locale"]
     lang = (locale or "hi-IN").split("-")[0]
     lines = [localized(locale, "आपके मसौदे का सारांश।", "Your draft so far.", "உங்கள் வரைவின் சுருக்கம்.")]
@@ -102,7 +106,7 @@ def review_summary(payload: dict) -> str:
                            "மாதிரி விவரங்களிலிருந்து நிரப்பிய பகுதிகள்")
         lines.append(f"{prefix} — {', '.join(imported)}.")
     if payload["complete"]:
-        lines.append(approval_question(locale))
+        lines.append(completion_clip(locale)["text"] if generated else approval_question(locale))
     else:
         pending = [payload["field_mapping"][key]["label"][lang] if key in payload["field_mapping"]
                    else localized(locale, "भाषा", "Language", "மொழி") for key in payload["missing_fields"]]
@@ -123,7 +127,8 @@ def current_progress(session: DemoSession) -> dict:
     payload = _review_payload(session)
     if payload["config_hash"] != session.config_hash:
         raise StaleRevision("Use POST /v1/review to review the updated workflow")
-    return review_result(session.revision, _snapshot_hash(session, payload), payload)
+    return review_result(session.revision, _snapshot_hash(session, payload), payload,
+                         review_summary(payload, generated=session.status == ApplicationStatus.DRAFT_GENERATED))
 
 
 def prepare_review(db: Session, session_id: UUID, expected_revision: int) -> ReviewSnapshot:
@@ -144,40 +149,39 @@ def prepare_review(db: Session, session_id: UUID, expected_revision: int) -> Rev
             snapshot_hash=_snapshot_hash(session, payload), payload=payload,
         )
         db.add(snapshot)
-    if payload["complete"]:
+    if payload["complete"] and session.status != ApplicationStatus.DRAFT_GENERATED:
         session.pending_context = {
             "phase": "REVIEW", "previous_question": review_summary(payload),
             "awaiting_confirmation": "final_approval", "review_revision": session.revision,
             "snapshot_hash": snapshot.snapshot_hash,
         }
-    else:
+    elif not payload["complete"]:
         session.pending_context = {**session.pending_context, "phase": "PARTIAL_REVIEW",
                                    "previous_question": review_summary(payload)}
     db.flush()
     return snapshot
 
 
-def _require_current_review(db: Session, session: DemoSession) -> None:
+def require_current_review(db: Session, session: DemoSession) -> ReviewSnapshot:
     snapshot = db.get(ReviewSnapshot, (session.session_id, session.revision))
     if snapshot is None or not snapshot.payload.get("complete") or session.status == ApplicationStatus.DRAFT:
         raise StaleRevision("Present the current application for review first.")
     payload = _review_payload(session)
     if (
         session.config_hash != payload["config_hash"]
-        or snapshot.snapshot_hash != _snapshot_hash(session, payload)
+        or snapshot.payload != payload
+        or snapshot.snapshot_hash != _snapshot_hash(session, snapshot.payload)
     ):
         raise StaleRevision("The reviewed information changed. Present a new review.")
+    return snapshot
 
 
 def approve_review(db: Session, session_id: UUID, revision: int, snapshot_hash: str) -> Approval:
     session = lock_session(db, session_id)
     if session.revision != revision:
         raise StaleRevision("The application changed after this review.")
-    _require_current_review(db, session)
-    context = session.pending_context
-    if (context.get("phase"), context.get("review_revision"), context.get("snapshot_hash")) != (
-        "REVIEW", revision, snapshot_hash,
-    ):
+    snapshot = require_current_review(db, session)
+    if snapshot.snapshot_hash != snapshot_hash:
         raise StaleRevision("Explicit approval must identify the current final review.")
     existing = db.scalar(select(Approval).where(
         Approval.session_id == session_id, Approval.revision == revision,
@@ -185,6 +189,11 @@ def approve_review(db: Session, session_id: UUID, revision: int, snapshot_hash: 
     ))
     if existing is not None:
         return existing
+    context = session.pending_context
+    if (context.get("phase"), context.get("review_revision"), context.get("snapshot_hash")) != (
+        "REVIEW", revision, snapshot_hash,
+    ):
+        raise StaleRevision("Explicit approval must identify the current final review.")
 
     # Use the hash supplied at approval; PostgreSQL checks it against the reviewed tuple.
     approval = Approval(session_id=session_id, revision=revision, snapshot_hash=snapshot_hash)
@@ -206,7 +215,7 @@ def store_pdfs(
     ))
     if approval is None:
         raise StaleRevision("This approval does not cover the current session and revision.")
-    _require_current_review(db, session)
+    require_current_review(db, session)
 
     requested = {
         ArtifactKind.FILLED_APPLICATION: filled_application,
@@ -221,4 +230,5 @@ def store_pdfs(
         if kind not in stored:
             db.add(DraftArtifact(approval_id=approval_id, kind=kind, pdf_bytes=content))
     session.status = ApplicationStatus.DRAFT_GENERATED
+    session.pending_context = {"phase": "COMPLETED", "previous_question": completion_clip(session.locale)["text"]}
     db.flush()

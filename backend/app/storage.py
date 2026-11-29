@@ -15,7 +15,7 @@ from app.models import ApplicationStatus, DemoSession, VoiceTurn
 from app.registry import load_workflow
 
 
-SESSION_TTL = timedelta(hours=24)
+SESSION_TTL = timedelta(hours=2)
 
 
 class StorageInput(BaseModel):
@@ -90,7 +90,6 @@ def create_session(db: Session) -> tuple[DemoSession, str]:
     session = DemoSession(
         token_hash=hash_secret(secret),
         pending_context={"phase": "select_locale", "previous_question": None, "awaiting_confirmation": None},
-        expires_at=datetime.now(UTC) + SESSION_TTL,
     )
     db.add(session)
     db.flush()

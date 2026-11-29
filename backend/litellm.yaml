@@ -3,3 +3,10 @@ model_list:
     litellm_params:
       model: gemini/gemini-4-hydrogen
       api_key: os.environ/GEMINI_API_KEY
+litellm_settings:
+  turn_off_message_logging: true
+  redact_messages_in_exceptions: true
+  redact_user_api_key_info: true
+general_settings:
+  disable_error_logs: true
+  disable_spend_logs: true

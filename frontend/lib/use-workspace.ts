@@ -1,10 +1,11 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { ApiError, Approval, call, forgetSession, openSession, Review, Sample, State, Turn, VoiceConfig } from "./api";
+import { ApiError, Approval, call, openSession, Review, Sample, State, Turn, VoiceConfig } from "./api";
 import { startCapture, type Capture } from "./recorder";
 import { device, downloadBlob, type Result } from "./telemetry";
 
 type Entry = { id: string; input: Result["input"]; result: Turn; test: Result };
+type Playable = {id: string; result: Pick<Turn,"audio"|"approval"|"review"|"changed_fields">};
 type Submission = { id: string; kind: Result["input"]; revision: number; text?: string; audio?: Blob;
   sample?: string; releasedAt?: number; hash?: string };
 type Player = { element: HTMLAudioElement; url: string; turnId?: string; needsGesture?: boolean };
@@ -27,7 +28,9 @@ export function useWorkspace() {
   const [approval, setApproval] = useState<Approval | null>(null);
   const [ended, setEnded] = useState(false);
   const [loadId, reload] = useState(0);
-  const secret = useRef("");
+  const sessionId = useRef("");
+  const announcedApproval = useRef<string | null>(null);
+  const restoredApprovedRevision = useRef<number | null>(null);
   const busyRef = useRef(false);
   const micRef = useRef<Capture | null>(null);
   const micAttempt = useRef(0);
@@ -59,7 +62,9 @@ export function useWorkspace() {
     Promise.all([openSession(), call("/v1/voice-config").then(r => r.json() as Promise<VoiceConfig>).catch(() => null)])
       .then(([opened, cfg]) => {
         if (!live) return;
-        secret.current = opened.secret; setState(opened.state); setConfig(cfg); setEnded(false);
+        sessionId.current = opened.session_id;
+        restoredApprovedRevision.current = opened.status === 4 ? opened.revision : null;
+        setState(opened); setConfig(cfg); setEnded(false);
         setNotice(cfg ? null : {message:"Voice settings could not load. You can type or select an answer."});
       }).catch(e => { if (live) setNotice({message: e.message}); });
     const hide = () => { if (document.hidden) { cancelMic(); stopSound(); } };
@@ -68,21 +73,38 @@ export function useWorkspace() {
   }, [loadId]);
 
   async function refresh() {
-    const fresh: State = await (await call("/v1/sessions/current", secret.current)).json();
-    if (active.current) setState(fresh);
+    const fresh: State = await (await call("/v1/sessions/current")).json();
+    if (fresh.session_id !== sessionId.current) throw new ApiError("This session has ended.", 401);
+    if (active.current) {
+      setState(fresh);
+      setReview(previous => previous?.revision === fresh.revision ? previous : null);
+      setApproval(previous => previous?.revision === fresh.revision && fresh.status === 4 ? previous : null);
+    }
     return fresh;
   }
   function lock() {
-    if (busyRef.current || !secret.current) return false;
+    if (busyRef.current || !sessionId.current) return false;
     busyRef.current = true; setBusy(true); setNotice(null); return true;
   }
   function unlock() { busyRef.current = false; setBusy(false); }
+  function closeSession() {
+    sessionId.current = ""; announcedApproval.current = null; restoredApprovedRevision.current = null;
+    setState(null); setEnded(true); setReview(null); setApproval(null); setEntries([]); setFailedResults([]);
+    setConsentNeeded(false); cancelMic(); stopSound(); setRetry(null);
+  }
+  useEffect(() => {
+    if (!state?.expires_at) return;
+    const deadline = Date.parse(state.expires_at);
+    const expire = () => { if (Date.now() >= deadline) { closeSession(); setNotice(null); } };
+    const timer = window.setTimeout(expire, Math.max(0, deadline - Date.now()));
+    document.addEventListener("visibilitychange", expire);
+    return () => { clearTimeout(timer); document.removeEventListener("visibilitychange", expire); };
+  }, [state?.expires_at]);
   function failed(e: unknown) {
     const err = e instanceof Error ? e : new Error("Request failed");
     setNotice({message: err.message});
     if (e instanceof ApiError && e.status === 401) {
-      forgetSession(); secret.current = ""; setState(null); setEnded(true); setReview(null); setApproval(null);
-      setEntries([]); setFailedResults([]); cancelMic(); stopSound(); setRetry(null);
+      closeSession();
     }
   }
   function updateTest(id: string, patch: Partial<Result>) {
@@ -99,14 +121,16 @@ export function useWorkspace() {
     element.src = url;
     await element.play();
   }
-  async function hear(entry: Entry, releasedAt?: number) {
+  async function hear(entry: Playable, releasedAt?: number) {
     if (!entry.result.audio) return;
     const blocked = audio.current?.needsGesture && audio.current.turnId === entry.id ? audio.current : null;
     if (!blocked) stopSound();
     setNotice(null); setReplyId(entry.id);
     const seq = sequence.current;
     const problem = () => {
-      setNotice({playback:true, message: entry.result.review
+      setNotice({playback:true, message: entry.result.approval || entry.id === state?.pending_context.completion_turn_id
+        ? t("Your PDFs are ready. Use replay to hear the draft status.", "आपकी PDF तैयार हैं। ड्राफ्ट की स्थिति सुनने के लिए फिर सुनें दबाएँ।", "உங்கள் PDF கோப்புகள் தயாராக உள்ளன. வரைவின் நிலையை மீண்டும் கேட்கலாம்.")
+        : entry.result.review
         ? t("Your summary is ready. Use replay to hear it.", "आपका सारांश तैयार है। सुनने के लिए फिर सुनें दबाएँ।", "சுருக்கம் தயாராக உள்ளது. கேட்க மீண்டும் இயக்கவும்.")
         : Object.keys(entry.result.changed_fields).length
         ? t("Your answer is saved. Replay the reply to hear it again.", "आपका जवाब सेव है। दोबारा सुनने के लिए रीप्ले दबाएँ।", "உங்கள் பதில் சேமிக்கப்பட்டது. மீண்டும் கேட்கவும்.")
@@ -116,7 +140,7 @@ export function useWorkspace() {
     try {
       // A tap can start the already downloaded, authenticated WAV if autoplay was blocked.
       if (blocked) { await blocked.element.play(); blocked.needsGesture = false; return; }
-      const response = await call(entry.result.audio.url, secret.current);
+      const response = await call(entry.result.audio.url);
       const path = response.headers.get("X-TTS-Path");
       if (path) updateTest(entry.id,{tts:path});
       const file = await response.blob();
@@ -126,14 +150,20 @@ export function useWorkspace() {
       },problem,entry.id);
     } catch (error) {
       if (seq !== sequence.current) return;
+      if (error instanceof ApiError && error.status === 401) { failed(error); return; }
       problem();
       if (error instanceof DOMException && error.name === "NotAllowedError" && audio.current?.turnId === entry.id) {
         audio.current.needsGesture = true; setReplyId(null);
       } else stopSound();
     }
   }
+  function replayCompletion() {
+    const id = state?.pending_context.completion_turn_id;
+    if (!id || state.status !== 4 || state.pending_context.phase !== "COMPLETED") return;
+    return hear({id,result:{audio:{url:"/v1/voice-turns/" + encodeURIComponent(id) + "/audio",media_type:"audio/wav"},changed_fields:{}}});
+  }
   async function submit(s: Submission) {
-    if (!lock()) return;
+    if (!state || !lock()) return;
     stopSound(); setRetry(null);
     let committed = false;
     try {
@@ -147,7 +177,8 @@ export function useWorkspace() {
       } else {
         body = JSON.stringify({turn_id:s.id,expected_revision:s.revision,text:s.text,...(s.hash ? {snapshot_hash:s.hash} : {})});
       }
-      const result: Turn = await (await call("/v1/voice-turns",secret.current,{method:"POST",body})).json();
+      const result: Turn = await (await call("/v1/voice-turns",{method:"POST",body},state.csrf_token)).json();
+      if (state.session_id !== sessionId.current) return;
       committed = true;
       const test: Result = {...device(),at:new Date().toISOString(),locale:result.locale || result.speech_meta?.speech_locale || null,
         input:s.kind,stt:result.speech_meta?.stt_path ?? (s.audio ? "unreported" : "text"),
@@ -159,7 +190,11 @@ export function useWorkspace() {
       setReview(prev => result.review ?? (prev?.revision === result.revision ? prev : null));
       setApproval(prev => result.approval ?? (prev?.revision === result.revision ? prev : null));
       // Start fetching playback as soon as the transaction acknowledgement arrives.
-      if (result.audio) void hear(entry,s.releasedAt);
+      const completion = result.approval;
+      const repeatCompletion = completion && (announcedApproval.current === completion.approval_id ||
+        restoredApprovedRevision.current === completion.revision);
+      if (completion) announcedApproval.current = completion.approval_id;
+      if (result.audio && !repeatCompletion) void hear(entry,s.releasedAt);
       else if (result.review) {
         setNotice({playback:true, message:t("Voice playback is unavailable. You can read your summary here.",
           "अभी आवाज़ उपलब्ध नहीं है। आप अपना सारांश यहाँ पढ़ सकते हैं।", "இப்போது குரல் கிடைக்கவில்லை. உங்கள் சுருக்கத்தை இங்கே படிக்கலாம்.")});
@@ -169,14 +204,15 @@ export function useWorkspace() {
       await refresh();
       return result;
     } catch (e) {
-      if (committed) setNotice({message:t("Your turn was saved. Refresh the draft to see its latest state.", "आपका जवाब सेव है। ड्राफ्ट दोबारा खोलें।", "பதில் சேமிக்கப்பட்டது. வரைவை மீண்டும் திறக்கவும்.")});
+      if (e instanceof ApiError && e.status === 401) failed(e);
+      else if (committed) setNotice({message:t("Your turn was saved. Refresh the draft to see its latest state.", "आपका जवाब सेव है। ड्राफ्ट दोबारा खोलें।", "பதில் சேமிக்கப்பட்டது. வரைவை மீண்டும் திறக்கவும்.")});
       else {
         failed(e);
         const speech=e instanceof ApiError ? e.speech : undefined;
         setFailedResults(prev => [...prev,{...device(),at:new Date().toISOString(),locale:speech?.speech_locale||state?.locale||null,
           input:s.kind,stt:speech?.stt_path??(s.audio ? "unreported" : "text"),llm:speech?.llm_path??"unreported",tts:speech?.tts_path??"unreported",
           outcome:e instanceof ApiError ? "HTTP "+e.status : "network failure",playback:"not-played",release_to_first_playing_ms:null}]);
-        if (!(e instanceof ApiError) || e.status === 423 || e.status === 502) setRetry(s);
+        if (!(e instanceof ApiError) || e.status === 423 || e.status >= 500) setRetry(s);
         if (e instanceof ApiError && e.status === 403 && s.kind === "microphone" && e.speech) {
           // An open tab may still have local routing after the server switches to Sarvam.
           setConsentNeeded(true); setRetry(s);
@@ -233,9 +269,9 @@ export function useWorkspace() {
     }
   }
   async function consent(allow: boolean) {
-    if (!lock()) return;
+    if (!state || !lock()) return;
     try {
-      await call("/v1/sessions/current/voice-consent",secret.current,{method:"POST",body:JSON.stringify({allow})});
+      await call("/v1/sessions/current/voice-consent",{method:"POST",body:JSON.stringify({allow})},state.csrf_token);
       await refresh(); setConsentNeeded(false);
       if (!allow) { setRetry(null); input.current?.focus(); }
       else if (retry?.kind === "microphone") {
@@ -259,6 +295,17 @@ export function useWorkspace() {
   }
   async function openReview() {
     if (!state || busyRef.current) return;
+    if (state.status === 4) {
+      if (!lock()) return;
+      try {
+        const current: Review = await (await call("/v1/review")).json();
+        const fresh = await refresh();
+        if (current.revision !== fresh.revision) return;
+        setReview(current);
+        return current;
+      } catch (error) { failed(error); } finally { unlock(); }
+      return;
+    }
     if (state.locale) {
       const entry = entries.findLast(e => e.result.review && e.result.revision === state.revision);
       if (entry?.result.review && review?.snapshot_hash === entry.result.review.snapshot_hash &&
@@ -272,37 +319,35 @@ export function useWorkspace() {
     if (!lock()) return;
     stopSound();
     try {
-      const r: Review = await (await call("/v1/review",secret.current,{method:"POST",body:JSON.stringify({expected_revision:state.revision})})).json();
+      const r: Review = await (await call("/v1/review",{method:"POST",body:JSON.stringify({expected_revision:state.revision})},state.csrf_token)).json();
       setReview(r); await refresh();
       return r;
     } catch (e) { failed(e); await refresh().catch(() => {}); } finally { unlock(); }
   }
-  async function approve() {
-    if (!review?.complete || !lock()) return;
-    try {
-      const a: Approval = await (await call("/v1/approve",secret.current,{method:"POST",body:JSON.stringify({
-        confirm:true,revision:review.revision,snapshot_hash:review.snapshot_hash,
-      })})).json();
-      setApproval(a); await refresh();
-    } catch (e) { failed(e); setReview(null); setApproval(null); await refresh().catch(() => {}); } finally { unlock(); }
+  function approve() {
+    if (!state || !review?.complete || state.status === 4 || review.revision !== state.revision) return;
+    const text = t("I approve the draft", "मंज़ूर है", "ஒப்புதல் அளிக்கிறேன்");
+    if (retry?.kind === "choice" && retry.text === text && retry.hash === review.snapshot_hash) return submit(retry);
+    return submit({...submission("choice"), revision:review.revision, hash:review.snapshot_hash,
+      text});
   }
   async function download(kind: string) {
     if (!lock()) return;
     try {
       const path = approval?.artifacts[kind] ?? "/v1/artifacts/" + kind;
-      downloadBlob(await (await call(path,secret.current)).blob(),kind+".pdf");
+      downloadBlob(await (await call(path)).blob(),kind+".pdf");
     } catch (e) { failed(e); await refresh().catch(() => {}); } finally { unlock(); }
   }
   async function remove() {
-    if (!lock()) return;
+    if (!state || !lock()) return;
     stopSound(); cancelMic();
     try {
-      await call("/v1/sessions/current",secret.current,{method:"DELETE",body:JSON.stringify({confirm:true})});
-      forgetSession(); secret.current = ""; setState(null); setEntries([]); setFailedResults([]); setApproval(null); setReview(null); setEnded(true); setRetry(null);
+      await call("/v1/sessions/current",{method:"DELETE",body:JSON.stringify({confirm:true})},state.csrf_token);
+      closeSession();
     } catch (e) { failed(e); } finally { unlock(); }
   }
   const results = [...entries.map(entry=>entry.test),...failedResults].sort((a,b)=>a.at.localeCompare(b.at));
   return {state,config,entries,results,busy,listening,micPending,playing,replyId,notice,retry,consentNeeded,setConsentNeeded,
     review,approval,ended,restart:() => reload(v=>v+1),displayLocale,index,t,input,stopSound,sendText,submit,beginMic,endMic,cancelMic,
-    hear,sample,consent,openReview,approve,download,remove};
+    hear,replayCompletion,sample,consent,openReview,approve,download,remove};
 }

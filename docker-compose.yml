@@ -3,6 +3,7 @@ services:
     build: ./frontend
     environment:
       API_BASE_URL: http://backend:8000
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-}
     ports:
       - "127.0.0.1:3000:3000"
     depends_on:
@@ -27,6 +28,9 @@ services:
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       # The pinned image includes its model catalogue. Startup can use it locally.
       LITELLM_LOCAL_MODEL_COST_MAP: "True"
+    # Disable retention of gateway stdout/stderr, including provider exception bodies.
+    logging:
+      driver: none
     command: ["--config", "/app/nagrik.yaml", "--port", "4000"]
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:4000/health/liveliness', timeout=3)"]
@@ -38,6 +42,7 @@ services:
 
   db:
     image: postgres:16
+    command: ["postgres", "-c", "log_error_verbosity=terse", "-c", "log_min_error_statement=panic", "-c", "log_parameter_max_length_on_error=0"]
     env_file: ./backend/fixtures/compose.local.env
     volumes:
       - pgdata:/var/lib/postgresql/data
@@ -51,11 +56,15 @@ services:
     extends:
       file: ./compose.gateway.yml
       service: application${GEMINI_API_KEY:+-configured}
+    # Chromium creates a temporary browser profile while preparing the private PDF pair.
+    tmpfs:
+      - /tmp:mode=1777
     build: ./backend
     env_file: ./backend/fixtures/compose.local.env
     environment:
       DATABASE_URL: &db_url postgresql+psycopg://nagrik@db/nagrik
       TEST_DATABASE_URL: *db_url
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-}
       SARVAM_API_KEY: ${SARVAM_API_KEY:-}
       LITELLM_BASE_URL: ${LITELLM_BASE_URL:-${GEMINI_API_KEY:+http://litellm:4000/v1}}
       LITELLM_MODEL: ${LITELLM_MODEL:-}
@@ -69,7 +78,7 @@ services:
         restart: true
     ports:
       - "127.0.0.1:8000:8000"
-    command: ["sh", "-ec", "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8000"]
+    command: ["sh", "-ec", "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --no-access-log"]
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/v1/voice-config', timeout=2)"]
       interval: 5s

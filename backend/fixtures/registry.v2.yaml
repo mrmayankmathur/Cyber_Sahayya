@@ -4,11 +4,11 @@ workflows:
     jurisdiction_id: delhi.north.burari
     district: North Delhi
     subdivision: Burari
-    version: burari-income-demo.v2.3
+    version: burari-income-demo.v2.4
     intake_aliases:
       service: [income_certificate, family income certificate, income certificate, certificate of income, income ka certificate, certificate showing my income, आय प्रमाण पत्र, आय प्रमाणपत्र, इनकम सर्टिफिकेट, आय का प्रमाण पत्र, आमदनी का प्रमाण पत्र, कमाई का प्रमाण पत्र, aay praman patra, aay pramaan patra, aay praman patr, aay ka praman patra, aay pramanpatra, kamai ka praman patra, வருமானச் சான்றிதழ், வருமான சான்றிதழ்]
       jurisdiction: [delhi.north.burari, burari, बुराड़ी, बुरारी, बुराडि, புராரி]
-    source_version: delhi-revenue-form-2026-10-14+income-guideline-v1.2
+    source_version: delhi-form-2026-10-14+income-guideline-v1.2+revenue-order-2015-11-26
     synthetic_demo: true
     sources:
       form:
@@ -24,7 +24,48 @@ workflows:
       guideline:
         title: Delhi e-District income certificate guideline v1.2
         url: https://edistrict.delhi.gov.in/Public/ViewUploadScanDocumentTemplate?q=riKGp6qbpouao2hGbLw4dJUtjAFtwDFpZutrIuogId0%3D
-        locator: Documents to be attached, item 6 (family income proof)
+        locator: Page 1, documents 1–9 and Important Note
+      revenue_order:
+        title: Delhi Revenue order of 26 November 2015
+        url: https://edistrict.delhi.gov.in/Downloads/Abstract/CabinateNote20151126.pdf
+        locator: Page 8, Annexure I, Income row
+        publication_date: '2015-11-26'
+    # Explanatory information frozen into the citizen's review. None of these rows is a field validator.
+    official_coverage:
+      - section: "1–2, 4–9"
+        source: form
+        label: {en: "Registration or Aadhaar details, family names, gender, birth date, contact details and photograph.", hi: "पंजीकरण या आधार का विवरण, परिजनों के नाम, लिंग, जन्मतिथि, संपर्क और फ़ोटो।", ta: "பதிவு அல்லது ஆதார் விவரம், குடும்பத்தினர் பெயர்கள், பாலினம், பிறந்த தேதி, தொடர்பு விவரம் மற்றும் புகைப்படம்."}
+      - section: "10–14"
+        source: form
+        label: {en: "Remaining address boxes, whether the permanent address matches, permanent address details, purpose checkbox and any earlier certificate.", hi: "पते के शेष खाने, स्थायी पता वर्तमान पते जैसा है या नहीं, स्थायी पते का विवरण, उद्देश्य का टिक और पहले जारी प्रमाण पत्र।", ta: "மீதமுள்ள முகவரிக் கட்டங்கள், நிரந்தர முகவரி இதேதானா, நிரந்தர முகவரி விவரம், நோக்கத்திற்கான தேர்வுப் பெட்டி மற்றும் முந்தைய சான்றிதழ்."}
+      - section: "15(a–f), 16(a)"
+        source: form
+        label: {en: "Ration card, tax, electricity, rent, school fees, other family members’ monthly earnings and the monthly household total.", hi: "राशन कार्ड, कर, बिजली, किराया, स्कूल की फ़ीस, अन्य परिजनों की मासिक आय और परिवार की कुल मासिक आय।", ta: "குடும்ப அட்டை, வரி, மின்சாரம், வாடகை, பள்ளிக் கட்டணம், பிற குடும்பத்தினரின் மாத வருமானம் மற்றும் குடும்பத்தின் மொத்த மாத வருமானம்."}
+      - section: "17–20"
+        source: form
+        label: {en: "Identity and address proof selections and numbers, date, place, signatures and self-declaration.", hi: "पहचान व पते के प्रमाण का चयन और उनकी संख्या, तारीख, स्थान, हस्ताक्षर और स्वघोषणा।", ta: "அடையாள, முகவரிச் சான்றுகளின் தேர்வும் எண்களும், தேதி, இடம், கையொப்பங்கள் மற்றும் சுய அறிவிப்பு."}
+    document_guidance:
+      - section: "1–3"
+        source: guideline
+        label: {en: "Choose one listed proof each for identity, present address and permanent address.", hi: "पहचान, वर्तमान पता और स्थायी पता साबित करने के लिए सूची से एक-एक प्रमाण चुनें।", ta: "அடையாளம், தற்போதைய முகவரி, நிரந்தர முகவரி ஆகிய ஒவ்வொன்றுக்கும் பட்டியலிலிருந்து ஒரு சான்றைத் தேர்ந்தெடுக்கவும்."}
+      - section: "4–5"
+        source: guideline
+        label: {en: "An earlier income certificate is optional. BPL or food-security card holders should provide their card if available.", hi: "पुराना आय प्रमाण पत्र वैकल्पिक है। बीपीएल या खाद्य सुरक्षा कार्डधारक उपलब्ध होने पर अपना कार्ड दें।", ta: "முந்தைய வருமானச் சான்றிதழ் விருப்பத்திற்குரியது. வறுமைக்கோடு அல்லது உணவுப் பாதுகாப்பு அட்டைதாரர் வசம் அட்டை இருந்தால் வழங்கவும்."}
+      - section: "6"
+        source: guideline
+        label: {en: "Provide family income proof. Salary slips apply where relevant.", hi: "परिवार की आय का प्रमाण दें। वेतन पर्ची जहाँ लागू हो वहाँ दें।", ta: "குடும்ப வருமானச் சான்று வழங்கவும். பொருந்தும் இடங்களில் சம்பளச் சீட்டு வழங்கவும்."}
+      - section: "7"
+        source: guideline
+        label: {en: "Provide relevant expense evidence such as a power bill, school-fee record or rent receipt.", hi: "लागू खर्चों का प्रमाण दें, जैसे बिजली का बिल, स्कूल की फ़ीस या किराये की रसीद।", ta: "பொருந்தும் செலவுகளுக்கு மின்கட்டணப் பில், பள்ளிக் கட்டணப் பதிவு அல்லது வாடகை ரசீது போன்ற சான்றுகளை வழங்கவும்."}
+      - section: "8–9"
+        source: guideline
+        label: {en: "Provide a signed self-declaration and one passport-size colour photograph meeting the guideline specifications.", hi: "हस्ताक्षर की गई स्वघोषणा और दिशानिर्देश के माप वाली एक पासपोर्ट आकार की रंगीन फ़ोटो दें।", ta: "கையொப்பமிட்ட சுய அறிவிப்பையும் வழிகாட்டுதலின் அளவுகளுக்கு ஏற்ற பாஸ்போர்ட் அளவு வண்ணப் புகைப்படம் ஒன்றையும் வழங்கவும்."}
+      - section: "p. 8 · Annexure I"
+        source: revenue_order
+        label: {en: "Supply the ration or NFS card and three months of electricity bills if available. Taxpayers also provide their tax return if available.", hi: "आय के आवेदन के लिए उपलब्ध होने पर राशन या एनएफएस कार्ड, तीन महीने के बिजली बिल, और आयकरदाता होने पर आयकर रिटर्न भी दें।", ta: "வருமான விண்ணப்பத்திற்கு, கைவசம் இருந்தால் குடும்ப அல்லது உணவுப் பாதுகாப்பு அட்டை, மூன்று மாத மின்கட்டணப் பில்கள் மற்றும் வருமான வரி செலுத்துவோரின் வரிக் கணக்கையும் வழங்கவும்."}
+      - section: "Important Note"
+        source: guideline
+        label: {en: "For online filing, upload the signed declaration and send its original to the SDM, Tehsildar or service centre with the application or acknowledgement number. Some documents may need a counter check.", hi: "ऑनलाइन आवेदन में हस्ताक्षर की गई घोषणा अपलोड करें। उसकी मूल प्रति आवेदन या पावती नंबर सहित एसडीएम, तहसीलदार या सेवा केंद्र को दें या भेजें। कुछ कागज़ों की जाँच काउंटर पर हो सकती है।", ta: "இணையத்தில் கையொப்பமிட்ட அறிவிப்பைப் பதிவேற்றி, அசலை விண்ணப்ப அல்லது ஒப்புகை எண்ணுடன் எஸ்.டி.எம்., வட்டாட்சியர் அல்லது சேவை மையத்திடம் சமர்ப்பிக்கவும். சில ஆவணங்களை நேரில் சரிபார்க்கலாம்."}
     # Required for this private demo draft. The government form collects more information.
     demo_fields:
       service:
@@ -37,7 +78,7 @@ workflows:
         explanation: {en: "Tell me what you are trying to get done, in your own words.", hi: "आपको कौन सा काम करवाना है? अपने शब्दों में बताइए।", ta: "நீங்கள் செய்ய விரும்பும் வேலையை உங்கள் சொந்த வார்த்தைகளில் சொல்லுங்கள்."}
       jurisdiction:
         section: Revenue district list, row 3
-        target: Application jurisdiction (routing only)
+        target: Application jurisdiction and item 10 subdivision and district
         role: routing
         source: jurisdiction
         label: {en: Jurisdiction, hi: "ज़िला और उपखंड", ta: "மாவட்டமும் உட்கோட்டமும்"}

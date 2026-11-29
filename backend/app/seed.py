@@ -11,7 +11,7 @@ from sqlalchemy.dialects.postgresql import insert
 from app.database import SessionLocal
 from app.models import DemoSession, VoiceTurn
 from app.registry import FIXTURE_DIR, load_workflow
-from app.storage import Consent, FieldValue, PendingContext, SESSION_TTL, TurnOutcome, hash_secret
+from app.storage import Consent, FieldValue, PendingContext, TurnOutcome, hash_secret
 from app.turn_input import IncomingTurn, TurnInput
 
 
@@ -85,7 +85,7 @@ def seed() -> None:
                     fields={name: field.model_dump(exclude_none=True) for name, field in fields.items()},
                     consents=consents,
                     pending_context=PendingContext.model_validate(scenario["pending_context"]).model_dump(),
-                    revision=scenario["revision"], expires_at=now + SESSION_TTL,
+                    revision=scenario["revision"],
                 )
                 .on_conflict_do_nothing(index_elements=[DemoSession.session_id])
                 .returning(DemoSession.session_id)

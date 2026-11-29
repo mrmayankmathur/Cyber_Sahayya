@@ -7,7 +7,6 @@ from uuid import UUID
 
 from fastapi import Depends, FastAPI, Request, Response
 from fastapi.responses import JSONResponse
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, computed_field
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.concurrency import run_in_threadpool
@@ -17,6 +16,7 @@ from app.database import SessionLocal
 from app.dialogue import recognition_locale as stt_locale
 from app.knowledge import RuleAnswer
 from app.models import ApplicationStatus
+from app.session_cookie import csrf_token, request_rejection, session_secret, set_session_cookie
 from app.storage import Consent, FieldValue, SessionBusy, SessionUnavailable, StaleRevision, purge_expired
 from app.turn_input import Digest, IncomingTurn, TurnInput, read_turn
 
@@ -31,8 +31,8 @@ async def periodic_sweep() -> None:
         await asyncio.sleep(60)
         try:
             await run_in_threadpool(sweep)
-        except SQLAlchemyError:
-            logging.getLogger(__name__).exception("Could not purge expired sessions")
+        except SQLAlchemyError as exc:
+            logging.getLogger(__name__).error("Expired-session purge failed (%s)", type(exc).__name__)
 
 
 @asynccontextmanager
@@ -49,13 +49,12 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Nagrik Saathi", lifespan=lifespan)
-bearer = HTTPBearer(auto_error=False)
-Credentials = Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]
+Secret = Annotated[str, Depends(session_secret)]
 
 
 class SessionCreated(BaseModel):
     session_id: UUID
-    secret: str
+    csrf_token: str
     revision: int
     expires_at: datetime
 
@@ -83,6 +82,10 @@ class SessionState(BaseModel):
 class ReviewRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     expected_revision: int = Field(ge=0)
+
+
+class CurrentSession(SessionState):
+    csrf_token: str
 
 
 class Confirmation(BaseModel):
@@ -137,25 +140,23 @@ class VoiceResponse(BaseModel):
     speech_meta: dict[str, str] | None = None
 
 
-def bearer_secret(credentials: Credentials) -> str:
-    if credentials is None:
-        raise SessionUnavailable("A current session secret is required")
-    return credentials.credentials
-
-
-Secret = Annotated[str, Depends(bearer_secret)]
-
-
 @app.middleware("http")
 async def private_response(request: Request, call_next):
-    response = await call_next(request)
+    response = request_rejection(request)
+    if response is None:
+        try:
+            response = await call_next(request)
+        except Exception as exc:
+            # Provider, browser and database exceptions can contain citizen input.
+            logging.getLogger(__name__).error("Application request failed (%s)", type(exc).__name__)
+            response = JSONResponse({"detail": "Unable to complete this request"}, status_code=500)
     response.headers["Cache-Control"] = "no-store"
     return response
 
 
 @app.exception_handler(SessionUnavailable)
 async def unauthorized(request, exc):
-    return JSONResponse({"detail": str(exc)}, status_code=401, headers={"WWW-Authenticate": "Bearer"})
+    return JSONResponse({"detail": str(exc)}, status_code=401)
 
 
 @app.exception_handler(StaleRevision)
@@ -172,6 +173,12 @@ async def busy(request, exc):
 @app.exception_handler(engine.MissingResource)
 async def missing(request, exc):
     return JSONResponse({"detail": "No current artifact or audio for this session"}, status_code=404)
+
+
+@app.exception_handler(engine.ArtifactRenderFailed)
+async def render_unavailable(request, exc):
+    return JSONResponse({"detail": "Could not prepare both PDFs. Retry this approval."},
+                        status_code=503, headers={"Retry-After": "1"})
 
 
 @app.exception_handler(providers.SpeechUnavailable)
@@ -216,21 +223,26 @@ def voice_consent(secret: Secret, body: VoiceConsent) -> dict:
 
 @app.post("/sessions", status_code=201, include_in_schema=False)
 @app.post("/v1/sessions", status_code=201)
-def start_session() -> SessionCreated:
-    return SessionCreated.model_validate(engine.start())
+def start_session(request: Request, response: Response) -> SessionCreated:
+    created, secret = engine.start()
+    set_session_cookie(response, request, secret)
+    return SessionCreated(**created, csrf_token=csrf_token(secret))
 
 
 @app.get("/sessions/current", include_in_schema=False)
 @app.get("/v1/sessions/current")
-def read_session(secret: Secret) -> SessionState:
-    return SessionState.model_validate(engine.state(secret))
+def read_session(secret: Secret) -> CurrentSession:
+    state = SessionState.model_validate(engine.state(secret))
+    return CurrentSession(**state.model_dump(), csrf_token=csrf_token(secret))
 
 
 @app.delete("/sessions/current", status_code=204, include_in_schema=False)
 @app.delete("/v1/sessions/current", status_code=204)
-def delete_session(secret: Secret, confirmation: Confirmation) -> Response:
+def delete_session(request: Request, secret: Secret, confirmation: Confirmation) -> Response:
     engine.remove(secret, confirmation.confirm)
-    return Response(status_code=204)
+    response = Response(status_code=204)
+    set_session_cookie(response, request, None)
+    return response
 
 
 @app.post("/v1/voice-turns", response_model=VoiceResponse, response_model_exclude_unset=True,

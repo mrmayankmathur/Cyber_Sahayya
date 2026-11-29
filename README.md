@@ -1,15 +1,26 @@
 # Nagrik Saathi · Burari income-certificate demo
 
-A citizen can speak, type, correct and review a private Burari income-certificate draft on a phone. The page offers Hindi/Hinglish, Tamil and English. Each visitor gets a private session and can download a filled application and demo slip after approving the current review. PostgreSQL 16 holds the draft until deletion or expiry.
+A citizen can speak, type, correct and review a private Burari income-certificate draft on a phone. The page offers Hindi/Hinglish, Tamil and English. After approving the current summary, each visitor can download a filled application and demo slip. PostgreSQL 16 holds the draft until deletion or expiry.
+
+## Run the demo without keys
+
+From the root of a fresh checkout, with Docker and Docker Compose running and ports 3000 and 8000 available, run the commands below. Leave `.env` absent. If your shell normally exports provider credentials, clear those variables for this terminal.
 
 ```sh
+unset SARVAM_API_KEY GEMINI_API_KEY LITELLM_BASE_URL LITELLM_API_KEY LITELLM_MODEL PUBLIC_ORIGIN COMPOSE_PROFILES
 docker compose up --build -d --wait
-docker compose exec backend python -m pytest -q
+docker compose ps
+docker compose exec -T backend alembic current
 ```
 
-Open the mobile page, choose a language or hold the microphone and confirm the detected language. Release to send. Each recording stops at 25 seconds. The page also offers typed answers, choices and labelled synthetic examples with separate preview and send controls. Live microphone input and spoken replies use the server’s Sarvam account. Typed answers, the labelled examples, review and PDF generation also work with empty provider settings. [Local mobile page](http://localhost:3000) · [Local API docs](http://127.0.0.1:8000/docs)
+On first build Docker needs internet access for images and dependencies. Compose starts PostgreSQL, applies migrations, then starts the API and web page. The supplied synthetic database fixture configures local PostgreSQL. The judge can use the demo without a provider account or a seed command. [Open the demo](http://127.0.0.1:3000) · [API docs](http://127.0.0.1:8000/docs) · [Local database fixture](backend/fixtures/compose.local.env)
 
-Compose applies Alembic before starting the API. Each new browser session starts fresh. To load the two isolated developer fixtures, run `docker compose exec backend python -m app.seed`. To host the judge page on a server, serve the web service behind HTTPS and route the entire origin, including `/v1/`, to that service. The browser uses the same origin for the microphone, approved documents and authenticated turns. The published Compose ports bind to loopback for the host's reverse proxy.
+1. Choose **English**, ask for an income certificate and give **Burari** as your locality. Enter a fictional name, scholarship purpose and a fictional Burari address. For the individual income, answer **Myself** and **Tailoring**.
+2. Enter **My income is 15000 rupees**. When asked which period that covers, answer **Last month**. Alternatively, open **Try sample audio**, preview a labelled recording and choose **Use sample answer** to send it.
+3. Select **Make a correction** and enter **Not 15000, it was 12000**. Give the income frequency when prompted. For annual family income, enter **242000**. Choose the document response that fits your example, including unknown availability.
+4. Review the summary. Check **₹12,000** for the individual income and **₹2,42,000** for annual family income. Approve and download **Filled application** and **Demo acknowledgement**. Both carry **DEMO DRAFT — NOT SUBMITTED**. Approval plays a bundled status recording, including in keyless mode.
+
+With blank keys, typed answers and choices work throughout. Labelled samples have known transcripts. Fresh microphone recordings and dynamic spoken summaries require the optional Sarvam configuration below. Use `docker compose down` to stop the stack. To load the two independent developer fixtures, run `docker compose exec -T backend python -m app.seed`. [Release results and untested devices](PROGRESS.md)
 
 ## Speech paths
 
@@ -28,17 +39,21 @@ Run `docker compose up --build -d --wait` after saving the keys. On the first Ge
 
 Open the voice configuration and check `locales[].stt_path`, `locales[].tts_path` and `llm_path` to see the selected routes. Startup probes each configured provider with synthetic data. A successful Sarvam probe enables that locale's cloud speech path. A successful Gemini probe enables its typed field proposals for inputs the parser needs help interpreting. The citizen grants consent before a microphone recording goes to Sarvam. [Active speech configuration](http://localhost:3000/v1/voice-config) · [Saaras REST](https://docs.sarvam.ai/api-reference/speech-to-text/transcribe) · [Bulbul REST](https://docs.sarvam.ai/api-reference/text-to-speech/convert)
 
-For an existing LiteLLM gateway, leave `GEMINI_API_KEY` blank and set `LITELLM_BASE_URL` to its API root, `LITELLM_MODEL` to the Gemini model ID exposed by that gateway, and `LITELLM_API_KEY` if the gateway requires authentication. [Gemini model IDs](https://aistudio.google.com/docs/models) · [LiteLLM Gemini provider](https://docs.litellm.ai/docs/providers/gemini)
+The bundled configuration requests Saaras `saaras:v4` in transcription mode, Bulbul `bulbul:v3` with speaker `shubh`, and `gemini-4-hydrogen` via LiteLLM. For an existing LiteLLM gateway, leave `GEMINI_API_KEY` blank and set `LITELLM_BASE_URL` to its API root, `LITELLM_MODEL` to the Gemini model ID exposed by that gateway, and `LITELLM_API_KEY` if it requires authentication. [Saaras transcription](https://docs.sarvam.ai/api-reference/speech-to-text/transcribe) · [Bulbul synthesis](https://docs.sarvam.ai/api-reference/text-to-speech/convert) · [Gemini model](https://aistudio.google.com/docs/models/gemini-4-hydrogen) · [LiteLLM Gemini provider](https://docs.litellm.ai/docs/providers/gemini)
+
+For a physical phone test, use an HTTPS origin the handset trusts. Set `PUBLIC_ORIGIN` to that exact origin and route the entire origin, including `/v1/`, through the same reverse proxy to the web service. Re-run Compose after changing the setting. For a desktop browser on the Docker host, the supplied HTTP loopback URL is a secure context. On a phone, loopback points to the phone itself. [Secure contexts specification](https://www.w3.org/TR/secure-contexts/#is-origin-trustworthy)
 
 For language coverage, microphone trials and latency measurements on the 8 GB M1, see the [voice verification report](docs/voice-verification.md).
 
 ## Citizen API
 
-Every call after session creation takes `Authorization: Bearer <secret>`. All responses containing citizen data use `Cache-Control: no-store`.
+The browser accesses the API through the same origin as the page. The API sets an HttpOnly, SameSite=Strict session cookie. Hosted deployments set `PUBLIC_ORIGIN` to the public HTTPS origin and receive a Secure cookie. Local Compose supports loopback HTTP. Citizen responses use `Cache-Control: no-store`.
+
+Every write supplies the allowed `Origin` and an `X-CSRF-Token` header. To start a session send `X-CSRF-Token: create`; for subsequent writes use the session-bound `csrf_token` returned by creation or by `GET /v1/sessions/current`. The browser keeps this proof in memory. Cookie authentication also applies to document and audio downloads.
 
 | Method and path | Request or result |
 | --- | --- |
-| `POST /v1/sessions` | Creates a fresh private session. Returns its ID, secret, revision and expiry. |
+| `POST /v1/sessions` | Creates a fresh private session, sets the cookie and returns its ID, CSRF proof, revision and expiry. |
 | `GET /v1/sessions/current` | Reads the visitor's fields, confirmation flags, selected language and pending question. |
 | `POST /v1/voice-turns` | Accepts JSON text, or multipart with `audio`. Supply a fresh UUID `turn_id` and the last seen `expected_revision`. |
 | `GET /v1/voice-config` | Public supported UI locales, active adapters and synthetic sample catalogue. |
@@ -75,26 +90,45 @@ During intake or review, ask “Salary slip nahi hai”, “Kya officer se attes
 
 BM25 searches locally packaged, reviewed passages for the selected service and the locality or its parent jurisdictions. The corpus includes the Delhi order of 26 November 2015 and the e-District guideline on original documents. A rule question preserves the pending form question, fields, review and approval. Workflow requirements come from the service registry. [Official excerpts](backend/fixtures/official_excerpts.v1.yaml) · [Workflow registry](backend/fixtures/registry.v2.yaml)
 
+The offline corpus cites the application fields, income-proof guidance, self-attestation order and Burari jurisdiction individually. [Delhi application form](https://dmolddelhi.delhi.gov.in/form-2/) · [e-District income guidelines](https://edistrict.delhi.gov.in/Public/ViewUploadScanDocumentTemplate?q=riKGp6qbpouao2hGbLw4dJUtjAFtwDFpZutrIuogId0%3D) · [Revenue order, 26 November 2015](https://edistrict.delhi.gov.in/Downloads/Abstract/CabinateNote20151126.pdf) · [Burari jurisdiction](https://revenue.delhi.gov.in/revenue/list-villages)
+
 Run `./scripts/test-offline.sh` to test the backend with PostgreSQL 16. After preparing the Docker images, the script starts PostgreSQL and pytest with `--network none` and shares a Unix socket between them. It removes the temporary containers and socket volume on exit.
 
 ### Retry and privacy
 
 A committed turn is looked up by session and turn ID before revision and lock checks. Its fingerprint covers normalized text (Unicode NFC and whitespace), expected revision, review hash and, for uploads, content type and SHA-256 of the audio. Filenames are ignored. Exact retries return the original result. A reused ID with different input or a stale revision returns 409. A busy session returns 423 with `Retry-After`; retry the same ID and body. If the pending question changed during speech recognition or extraction, read the current state before answering again.
 
-The turn and its state change commit together. STT and the optional proposal run between transactions. TTS runs on a separate authenticated read. PostgreSQL stores the replayable text outcome and digests. The session secret, private audio, audio URLs and provider credentials are excluded. A reviewed edit invalidates old download links immediately and requires a new final review. Sessions expire after 24 hours. The API refuses expired credentials immediately and purges expired data on startup and every minute while running.
+The turn and its state change commit together. STT and the optional proposal run between transactions. TTS runs on a separate authenticated read. PostgreSQL stores the replayable text outcome and digests. The application discards microphone bytes after recognition. Each temporary session expires two hours after creation, including its conversation, reviews, approvals and PDFs. The API checks expiry per request and purges expired records on startup and every minute. Confirmed deletion removes the session and all dependent rows in one transaction. Longer retention would require separate opt-in.
 
 ## Judge fixture and form mapping
 
-The synthetic judge starts before the correction, with ₹15,000 unconfirmed. The second fixture belongs to a different applicant. Use the corresponding test secret to inspect a fixture. To restart the judge from the beginning, confirm deletion of that fixture and rerun the seed. [Demo sessions and turns](backend/fixtures/sessions.v1.yaml)
+The synthetic judge starts before the correction, with ₹15,000 unconfirmed. The second fixture belongs to a different applicant. Local fixture tests can supply the synthetic secret as the session cookie and read the CSRF proof from the current-session endpoint. To restart the judge from the beginning, confirm deletion of that fixture and rerun the seed. [Demo sessions and turns](backend/fixtures/sessions.v1.yaml)
 
-The versioned Burari registry maps the beneficiary's name, present address, purpose and annual family total to items 3, 10, 13 and 16(b). The official four-page form is pinned by SHA-256. Its accompanying sheet preserves the earner, source, stated amount, period, frequency and checklist. It leaves uncollected form boxes blank. The slip carries the demo reference, date and unsubmitted status. [Service registry](backend/fixtures/registry.v2.yaml) · [Official Delhi form index](https://dmolddelhi.delhi.gov.in/form-2/)
+The Burari registry maps the beneficiary’s name, present address, purpose and annual family total to items 3, 10, 13 and 16(b). The official form template is pinned by SHA-256. The approved snapshot freezes the confirmed fields, source references, document guidance and coverage of official sections. The application PDF distinguishes the individual earning and period from the annual family total, and leaves uncollected boxes blank. The slip carries the same demo reference as the form, the generation date, service and jurisdiction. Both PDFs carry **DEMO DRAFT — NOT SUBMITTED**. [Service registry](backend/fixtures/registry.v2.yaml) · [Official Delhi form index](https://dmolddelhi.delhi.gov.in/form-2/)
 
-## Tests outside Docker
+Opening the review creates no artifacts. The server checks the current approval, renders both documents with Chromium and bundled Indic fonts, then commits the PDF pair together. A failed second render rolls back the operation. Retrying a successful approval reuses its files. Editing the reviewed content requires a new approval and disables the old download links. After a successful UI approval, the same authenticated turn plays the localized completion announcement. Its three fixed Sarvam Bulbul clips also work without provider keys. [Completion recordings](backend/fixtures/speech/completion/manifest.json)
 
-Use Python 3.12, `backend/requirements-test.txt`, Chromium with Hindi fonts, and PostgreSQL 16. Set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to Chromium's executable or install Playwright's Chromium. Set `TEST_DATABASE_URL` to a database using a role with `CREATEDB`, then run `python -m pytest -q` from the repository root. The suite creates and drops its own databases. For migrations, seeding and local API startup, set `DATABASE_URL` and run from `backend/`.
+## Repeat the release checks
 
-To repeat the mobile checks with the running stack and Python Playwright, run the browser suite from the repository root. It exercises a new private session, a labelled example, a freely typed correction, review playback, approval and both PDF downloads. Use the optional report to inspect browser, OS and adapter evidence. To measure push-to-talk latency with independent recordings, follow the [browser timing procedure](docs/voice-latency.md).
+With the Compose stack running, execute the migration check and the full backend suite. The tests create disposable PostgreSQL databases, including one for downgrade, upgrade and repeat-seed checks.
 
 ```sh
-python frontend/tests/browser_checks.py --url http://localhost:3000 --report /tmp/nagrik-browser.json
+docker compose exec -T backend alembic upgrade head
+docker compose exec -T backend alembic check
+docker compose exec -T backend python -m pytest -q
 ```
+
+To drive the production page from a fresh Chromium profile, install the browser test runner on the host. The browser check downloads and inspects both PDFs. It also records initial-route JavaScript against the 200 KiB compressed budget.
+
+```sh
+python3.12 -m venv /tmp/nagrik-browser-venv
+/tmp/nagrik-browser-venv/bin/python -m pip install -r backend/requirements-test.txt
+/tmp/nagrik-browser-venv/bin/python -m playwright install chromium
+/tmp/nagrik-browser-venv/bin/python frontend/tests/browser_checks.py --url http://127.0.0.1:3000 --report /tmp/nagrik-browser.json
+```
+
+To use an installed Chrome or Chromium, set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to its executable path before running the browser check. The project also includes a [procedure for measuring microphone release and playback latency](docs/voice-latency.md).
+
+### Backend outside Docker
+
+Use Python 3.12, `backend/requirements-test.txt`, Chromium with Hindi fonts, and PostgreSQL 16. Set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to Chromium's executable or install Playwright's Chromium. Set `TEST_DATABASE_URL` to a database using a role with `CREATEDB`, then run `python -m pytest -q` from the repository root. The suite creates and drops its own databases. For migrations, seeding and local API startup, set `DATABASE_URL` and run from `backend/`.

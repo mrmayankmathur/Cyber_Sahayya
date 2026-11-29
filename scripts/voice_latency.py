@@ -11,6 +11,7 @@ import wave
 from array import array
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from playwright.sync_api import sync_playwright
 
@@ -84,8 +85,8 @@ def clip_tail(path):
     return None
 
 
-def post(path, data, request, token=None):
-    headers = {"Authorization": "Bearer " + token} if token else {}
+def post(path, data, request, origin, csrf="create"):
+    headers = {"Origin": origin, "X-CSRF-Token": csrf}
     response = request.post(path, data=data, headers=headers, timeout=90000)
     if not response.ok:
         raise RuntimeError(f"Setup endpoint {path} returned HTTP {response.status}.")
@@ -114,8 +115,7 @@ def measure(page, field, expected, encoded, tail, row):
     result = response.json()
     saved = result["changed_fields"].get(FIELDS[field], {})
     actual = saved.get("value")
-    row.update(result["speech_meta"], transcript=result["transcript"], tts_text=result["tts_text"],
-               actual=actual, confirmed=saved.get("confirmed"), revision=result["revision"],
+    row.update(result["speech_meta"], confirmed=saved.get("confirmed"), revision=result["revision"],
                correct=(str(actual) == expected), action=result["system_action"])
     if result.get("audio"):
         page.wait_for_function("window.voiceBenchmark.playing > 0", timeout=35000)
@@ -131,8 +131,10 @@ def measure(page, field, expected, encoded, tail, row):
 
 def run_trial(browser, args, encoded, tail, metadata):
     context = browser.new_context(base_url=args.url)
+    location = urlsplit(args.url)
+    origin = f"{location.scheme}://{location.netloc}"
     row = dict(metadata, at=datetime.now(timezone.utc).isoformat())
-    token = None
+    csrf = None
     page = None
     try:
         request = context.request
@@ -140,22 +142,20 @@ def run_trial(browser, args, encoded, tail, metadata):
         configured = next(item for item in config["locales"] if item["code"] == args.locale)
         row["configured_paths"] = {k: configured[k] for k in ("stt_path", "tts_path")}
         row["configured_paths"]["llm_path"] = config["llm_path"]
-        creation = post("/v1/sessions", {}, request)
-        token, revision = creation["secret"], creation["revision"]
+        creation = post("/v1/sessions", {}, request, origin)
+        csrf, revision = creation["csrf_token"], creation["revision"]
         if config["external_audio"]:
             if not args.external_synthetic:
                 raise ValueError("External STT is active. Use --external-synthetic to consent to sending this synthetic clip.")
-            post("/v1/sessions/current/voice-consent", {"allow": True}, request, token)
-        prepare = [LANGUAGES[args.locale], "change my " + args.field]
+            post("/v1/sessions/current/voice-consent", {"allow": True}, request, origin, csrf)
+        prepare = [LANGUAGES[args.locale], "income certificate", "Burari", "change my " + args.field]
         if args.prior and not args.prior_wav:
             prepare.append(args.prior)
         for text in prepare:
             result = post("/v1/voice-turns", {"text": text, "expected_revision": revision,
-                          "turn_id": str(uuid.uuid4())}, request, token)
+                          "turn_id": str(uuid.uuid4())}, request, origin, csrf)
             revision = result["revision"]
 
-        context.add_init_script("if (location.origin === new URL(" + json.dumps(args.url)
-                                + ").origin) sessionStorage.setItem('nagrik-session-v1'," + json.dumps(token) + ");")
         context.add_init_script(INSTRUMENT)
         page = context.new_page()
         logs = []
@@ -173,7 +173,7 @@ def run_trial(browser, args, encoded, tail, metadata):
         page.goto(args.url, wait_until="domcontentloaded")
         if args.prior_wav:
             prior = args.prior_wav.read_bytes()
-            first = dict(metadata, expected=args.prior, clip_sha256=hashlib.sha256(prior).hexdigest(),
+            first = dict(metadata, clip_sha256=hashlib.sha256(prior).hexdigest(),
                          clip_quiet_tail_ms=clip_tail(args.prior_wav))
             measure(page, args.field, args.prior, base64.b64encode(prior).decode("ascii"),
                     first["clip_quiet_tail_ms"], first)
@@ -194,10 +194,10 @@ def run_trial(browser, args, encoded, tail, metadata):
                 active: navigator.userActivation.hasBeenActive
             })""")
     finally:
-        if token:
+        if csrf:
             try:
                 deleted = context.request.delete("/v1/sessions/current", data={"confirm": True},
-                                                 headers={"Authorization": "Bearer " + token}, timeout=15000)
+                                                 headers={"Origin": origin, "X-CSRF-Token": csrf}, timeout=15000)
                 row["purged"] = deleted.status == 204
             except Exception:
                 row["purged"] = False
@@ -224,7 +224,7 @@ def main():
     wav = args.wav.read_bytes()
     encoded = base64.b64encode(wav).decode("ascii")
     tail = clip_tail(args.wav)
-    metadata = {"locale": args.locale, "expected": args.expected, "field": args.field,
+    metadata = {"locale": args.locale, "field": args.field,
                 "source": "synthetic WAV through a browser MediaStream", "clip_sha256": hashlib.sha256(wav).hexdigest(),
                 "clip_quiet_tail_ms": tail, "os": platform.platform(), "release_to_first_playing_ms": None,
                 "estimated_speech_end_to_first_playing_ms": None, "stt_path": None, "tts_path": None, "llm_path": None}

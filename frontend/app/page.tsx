@@ -6,7 +6,7 @@ import {
   ListChecks, LoaderCircle, LockKeyhole, MapPin, MessageSquare, Mic, Pencil, Play, RotateCcw,
   Send, ShieldCheck, Square, Volume2, Wallet, X, UserRound, Trash2, RefreshCw,
 } from "lucide-react";
-import { groups, labels, formatValue, type Locale } from "../lib/api";
+import { groups, labels, formatValue, type Locale, type Review } from "../lib/api";
 import { downloadBlob } from "../lib/telemetry";
 import { useWorkspace } from "../lib/use-workspace";
 import { RuleSources } from "./rule-sources";
@@ -33,6 +33,26 @@ function Wave({right=false}:{right?:boolean}) {
   return <span className={"wave " + (right ? "right" : "")} aria-hidden="true">{heights.map((h,i)=>
     <i key={i} style={{height:h+"px",animationDelay:i*31+"ms"}}/>)}</span>;
 }
+
+function ReviewSections({review,lang,t}:{review:Review;lang:Locale|null;t:(en:string,hi:string,ta:string)=>string}) {
+  const language = lang === "hi-IN" ? "hi" : lang === "ta-IN" ? "ta" : "en";
+  const sections = [
+    {title:t("Official sections left unfilled","फ़ॉर्म के खाली हिस्से","நிரப்பப்படாத விண்ணப்பப் பகுதிகள்"), items:review.payload.official_coverage},
+    {title:t("Documents in the official guidance","सरकारी निर्देशों के अनुसार दस्तावेज़","அரசு வழிகாட்டியில் உள்ள ஆவணங்கள்"), items:review.payload.document_guidance},
+  ];
+  return <>{sections.map(({title,items}) => {
+    if (!items?.length) return null;
+    const sourceKeys = [...new Set(items.map(item => item.source))];
+    return <details className="review-sections" key={title}>
+      <summary>{title}</summary>
+      <ul>{items.map(item => <li key={item.source + item.section + item.label.en}>{item.label[language]} <small lang="en">({item.section})</small></li>)}</ul>
+      {sourceKeys.map(key => {
+        const source = review.payload.sources?.[key];
+        return source && <a key={key} href={source.url} rel="noreferrer" target="_blank" lang="en">{source.title}</a>;
+      })}
+    </details>;
+  })}</>;
+}
 export default function Home(){
   const app = useWorkspace();
   const {state,config,t,index,input,entries,displayLocale}=app;
@@ -56,15 +76,18 @@ export default function Home(){
   const disable=app.busy||app.listening||app.micPending||!state||app.ended;
   const lang=state?.locale ?? null;
   const clip=config?.samples.find(c=>c.id===sampleId) ?? config?.samples.find(c=>c.locale===lang) ?? config?.samples[0];
-  const canDownload=Boolean(app.approval || state?.status===4);
+  const canDownload=state?.status===4 || Boolean(app.approval && app.approval.revision===state?.revision);
+  const completion=canDownload && entries.findLast(e=>e.result.approval?.revision===state?.revision);
   const context=state?.pending_context;
+  const statusTurnId=canDownload && context?.phase==="COMPLETED" && context.completion_turn_id;
+  const restoredCompletion=!last && statusTurnId;
   const restoredSummary=!last && Boolean(lang) && (context?.phase==="AWAIT_REVIEW" || context?.phase==="REVIEW")
     && config?.locales.some(l=>l.code===lang && l.tts_path?.startsWith("sarvam/"));
   const showYesNo=Boolean(lang && context?.phase!=="REVIEW" && (context?.awaiting_confirmation || context?.phase==="AWAIT_REVIEW"));
   const reviewShown=app.review?.revision===state?.revision && (context?.phase==="REVIEW" || context?.phase==="PARTIAL_REVIEW");
   const currentReply=last?.result.revision===state?.revision && last?.result.locale===lang ? last?.result.display_text : undefined;
   const ruleReply=currentReply && last?.result.knowledge;
-  const prompt=(ruleReply && currentReply) || (reviewShown && app.review?.display_text) || (!lang && context?.previous_question) || currentReply
+  const prompt=(ruleReply && currentReply) || (last?.result.approval && currentReply) || (reviewShown && !canDownload && app.review?.display_text) || (!lang && context?.previous_question) || currentReply
     || context?.previous_question || t("Which language would you like to use?", "आप किस भाषा में बात करना चाहेंगे?", "எந்த மொழியில் பேச விரும்புகிறீர்கள்?");
   useEffect(()=>{ if(!app.listening) return; const start=performance.now();setSeconds(0);
     const timer=window.setInterval(()=>setSeconds(Math.min(25,Math.floor((performance.now()-start)/1000))),120);
@@ -83,6 +106,11 @@ export default function Home(){
   }
   function choose(code:string) {
     if (Object.hasOwn(languages,code)) void app.sendText(languages[code as Locale],"choice");
+  }
+  function hearCompletion() {
+    if (app.replyId && (app.replyId===statusTurnId || (completion && app.replyId===completion.id))) app.stopSound();
+    else if (completion && completion.result.audio) void app.hear(completion);
+    else void app.replayCompletion();
   }
   async function showReview(){
     const r=await app.openReview(); if(r) setSheet("review");
@@ -142,10 +170,10 @@ export default function Home(){
             <strong className="hold-label">{app.listening?t("Release to send","भेजने के लिए छोड़ें","அனுப்ப விடுங்கள்"):t("Hold to speak","दबाकर बोलें","அழுத்திப் பேசுங்கள்")}</strong>
             <span className="hold-hint">{t("Up to 25 seconds per turn","एक बार में अधिकतम 25 सेकंड","ஒரு முறைக்கு 25 வினாடிகள் வரை")}</span>
           </div>
-          <div className="voice-foot"><button className="on-dark" disabled={(!last?.result.audio&&!restoredSummary)||disable}
-            onClick={()=>app.replyId?app.stopSound():restoredSummary?void showReview():last&&app.hear(last)}>
+          <div className="voice-foot"><button className="on-dark" disabled={(!last?.result.audio&&!restoredSummary&&!restoredCompletion)||disable}
+            onClick={()=>app.replyId?app.stopSound():restoredCompletion?hearCompletion():restoredSummary?void showReview():last&&app.hear(last)}>
             {app.replyId?<Square size={15}/>:<Volume2 size={16}/>}
-            {app.replyId?t("Stop playback","आवाज़ रोकें","ஒலியை நிறுத்து"):restoredSummary?t("Listen to summary","सारांश सुनें","சுருக்கத்தைக் கேட்க"):t("Replay reply","जवाब फिर सुनें","பதிலை மீண்டும் கேட்க")}</button>
+            {app.replyId?t("Stop playback","आवाज़ रोकें","ஒலியை நிறுத்து"):restoredCompletion?t("Replay draft status","ड्राफ्ट की स्थिति फिर सुनें","வரைவின் நிலையை மீண்டும் கேட்க"):restoredSummary?t("Listen to summary","सारांश सुनें","சுருக்கத்தைக் கேட்க"):t("Replay reply","जवाब फिर सुनें","பதிலை மீண்டும் கேட்க")}</button>
             <button className="on-dark" disabled={disable} onClick={()=>edit()}><Pencil size={14}/>{t("Make a correction","सुधार करें","திருத்தம் செய்ய")}</button>
           </div>
         </section>
@@ -226,14 +254,20 @@ export default function Home(){
       <dl className="detail-list">{(app.review.payload.field_order||groups.flatMap(g=>g.keys)).map(k=>{const f=app.review!.payload.fields[k];
         return <div key={k}><dt>{labels[k]?.[index]||k}</dt><dd><span>{f?formatValue(f,lang):"—"}<small>{!f?t("Still needed","अभी बताना है","இன்னும் தேவை"):f.confirmed?t("Recorded","दर्ज है","பதிவானது"):t("Awaiting confirmation","पुष्टि बाकी","உறுதி நிலுவை")}{f?.origin==="example_profile"?" · "+t("Example profile","उदाहरण प्रोफ़ाइल","மாதிரி விவரம்"):""}</small></span>
           {f&&<button aria-label={"Edit "+k} disabled={disable} onClick={()=>edit(k)}><Pencil size={14}/></button>}</dd></div>})}</dl>
-      {canDownload?downloads():app.review.complete?<button className="solid wide" disabled={disable} onClick={app.approve}><CheckCheck size={17}/>{t("Approve and create PDFs","मंज़ूरी दें और PDF बनाएँ","ஒப்புதல் அளித்து PDF உருவாக்கு")}</button>:
+      <ReviewSections review={app.review} lang={lang} t={t}/>
+      {canDownload?<><p role="status">{completion ? completion.result.display_text : state?.pending_context.previous_question}</p>{downloads()}</>:app.review.complete?<button className="solid wide" disabled={disable} onClick={app.approve}><CheckCheck size={17}/>{t("Approve and create PDFs","मंज़ूरी दें और PDF बनाएँ","ஒப்புதல் அளித்து PDF உருவாக்கு")}</button>:
         <button className="solid wide" disabled={disable} onClick={()=>{setSheet(null);if(lang)void app.sendText("continue","choice");}}>{t("Continue application","आवेदन जारी रखें","விண்ணப்பத்தைத் தொடர்")}<ArrowRight size={16}/></button>}
-      {app.notice?.playback&&<p role="status">{app.notice.message}</p>}
+      {app.notice&&<p role="status">{app.notice.message}</p>}
+      {(statusTurnId || (completion && completion.result.audio)) && <button className="settings-action" disabled={disable}
+        onClick={hearCompletion}><Volume2 size={16}/>
+        {app.replyId===(completion ? completion.id : statusTurnId)?t("Stop playback","आवाज़ रोकें","ஒலியை நிறுத்து"):t("Replay draft status","ड्राफ्ट की स्थिति फिर सुनें","வரைவின் நிலையை மீண்டும் கேட்க")}</button>}
       {summary && app.replyId === summary.id && !app.playing && <p role="status">{t("Preparing summary audio…","सारांश की आवाज़ तैयार हो रही है…","சுருக்கத்தின் குரல் தயாராகிறது…")}</p>}
       {summary?.result.audio&&<button className="settings-action" disabled={disable} onClick={()=>app.replyId===summary.id?app.stopSound():void app.hear(summary)}><Volume2 size={16}/>
         {app.replyId===summary.id?t("Stop playback","आवाज़ रोकें","ஒலியை நிறுத்து"):t("Listen to summary","सारांश सुनें","சுருக்கத்தைக் கேட்க")}</button>}
     </Dialog>}
     {sheet==="help"&&<Dialog title={t("Session help","सत्र सहायता","அமர்வு உதவி")} close={()=>setSheet(null)}>
+      {state && <p>{t("Your private draft expires on", "आपका निजी ड्राफ्ट इस समय तक रहेगा", "உங்கள் தனிப்பட்ட வரைவின் காலாவதி நேரம்")}{" "}
+        <time dateTime={state.expires_at}>{new Intl.DateTimeFormat(displayLocale,{dateStyle:"medium",timeStyle:"short"}).format(new Date(state.expires_at))}</time>.</p>}
       <p>{t("Hold the microphone while speaking, then release to send. You can type, replay the reply, or correct an earlier answer at any time.","बोलते समय माइक दबाए रखें और भेजने के लिए छोड़ें। आप लिखकर जवाब दे सकते हैं, दोबारा सुन सकते हैं या पहले का जवाब सुधार सकते हैं।","பேசும்போது மைக்கை அழுத்திப் பிடித்து, அனுப்ப விடுங்கள். தட்டச்சு செய்யலாம், பதிலை மீண்டும் கேட்கலாம் அல்லது திருத்தலாம்.")}</p>
       {config?.external_audio&&<div className="settings-line"><span>{t("External voice processing","बाहरी आवाज़ सेवा","வெளி குரல் சேவை")}</span>
         <button className="secondary" disabled={disable} onClick={()=>{setSheet(null);if(state?.consents.external_voice?.choice) void app.consent(false);else app.setConsentNeeded(true);}}>

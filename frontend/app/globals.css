@@ -135,3 +135,9 @@ blockquote{margin:14px 0;border-left:3px solid #b5c79c;background:#f0f4e8;paddin
 .rule-sources li+li{border-top:1px solid #d5dfcf;margin-top:.75rem;padding-top:.75rem}
 .rule-sources a{color:#205240;text-decoration:underline}
 .rule-sources blockquote{margin:.45rem 0;font-size:inherit}
+.review-sections{margin:.7rem 0;color:#314439;font-size:.9rem}
+.review-sections summary{cursor:pointer;font-weight:650}
+.review-sections ul{padding-inline-start:1.3rem}
+.review-sections li{margin:.45rem 0}
+.review-sections small{color:#536252}
+.review-sections a{display:block;text-decoration:underline;color:#205240}

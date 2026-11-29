@@ -1,13 +1,16 @@
 export type Locale = "en-IN" | "hi-IN" | "ta-IN";
 export type Field = { type: "text" | "integer"; value: string | number; confirmed: boolean; origin?: string | null };
 export type State = {
-  session_id: string; locale: Locale | null; revision: number; status: number; fields: Record<string, Field>;
+  session_id: string; csrf_token: string; expires_at: string; locale: Locale | null; revision: number; status: number; fields: Record<string, Field>;
   recognition_locale?: Locale | null;
-  pending_context: { phase?: string; field?: string; awaiting_confirmation?: string; previous_question?: string; detected_locale?: Locale };
+  pending_context: { phase?: string; field?: string; awaiting_confirmation?: string; previous_question?: string; detected_locale?: Locale; completion_turn_id?: string };
   consents: { external_voice?: { choice: boolean } };
 };
+export type ReviewSection = { section: string; label: Record<"hi" | "en" | "ta", string>; source: string };
 export type Review = { complete: boolean; revision: number; snapshot_hash: string; missing_fields: string[]; display_text: string;
-  payload: { fields: Record<string, Field>; field_order?: string[]; field_mapping?: Record<string, { section: string }> } };
+  payload: { fields: Record<string, Field>; field_order?: string[]; field_mapping?: Record<string, { section?: string; role: string }>;
+    official_coverage?: ReviewSection[]; document_guidance?: ReviewSection[];
+    sources?: Record<string, { title: string; url: string; locator: string }> } };
 export type Approval = { revision: number; approval_id: string; artifacts: Record<string,string> };
 export type Sample = { id: string; label: string; locale: Locale; url: string; transcript?: string };
 export type VoiceConfig = { external_audio: boolean; stt_path: string; tts_path: string;
@@ -27,12 +30,12 @@ export type Turn = {
 export class ApiError extends Error {
   constructor(message: string, public readonly status: number, public readonly speech?: Turn["speech_meta"]) { super(message); }
 }
-export async function call(path: string, secret?: string, options: RequestInit = {}) {
+export async function call(path: string, options: RequestInit = {}, csrf?: string) {
   if (!path.startsWith("/v1/")) throw new Error("Invalid application resource.");
   const headers = new Headers(options.headers);
-  if (secret) headers.set("Authorization", "Bearer " + secret);
+  if (csrf) headers.set("X-CSRF-Token", csrf);
   if (typeof options.body === "string") headers.set("Content-Type", "application/json");
-  const response = await fetch(path, { ...options, headers, cache: "no-store", redirect: "error" });
+  const response = await fetch(path, { ...options, headers, credentials: "same-origin", cache: "no-store", redirect: "error" });
   if (!response.ok) {
     const info = await response.json().catch(() => null);
     const detail = typeof info?.detail === "string" ? info.detail : "Could not complete this request.";
@@ -41,27 +44,23 @@ export async function call(path: string, secret?: string, options: RequestInit =
   return response;
 }
 
-const SESSION_KEY = "nagrik-session-v1";
-let initializing: Promise<{ secret: string; state: State }> | undefined;
+let initializing: Promise<State> | undefined;
 export async function openSession() {
   if (initializing) return initializing;
   initializing = (async () => {
-    let secret: string | null = null;
-    try { secret = sessionStorage.getItem(SESSION_KEY); } catch { /* Memory-only private browsing. */ }
-    if (secret) {
-      try {
-        return {secret, state: await (await call("/v1/sessions/current", secret)).json() as State};
-      } catch (error) {
-        if (!(error instanceof ApiError) || error.status !== 401) throw error;
-      }
+    // Discard credentials from versions which stored a bearer token in the tab.
+    try { sessionStorage.removeItem("nagrik-session-v1"); } catch { /* Storage may be disabled. */ }
+    const current = async (): Promise<State> => (await call("/v1/sessions/current")).json();
+    try {
+      return await current();
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.status !== 401) throw error;
     }
-    const created = await (await call("/v1/sessions", undefined, {method:"POST"})).json();
-    try { sessionStorage.setItem(SESSION_KEY, created.secret); } catch { /* Use the current tab's memory. */ }
-    return {secret: String(created.secret), state: await (await call("/v1/sessions/current", created.secret)).json() as State};
+    await call("/v1/sessions", {method:"POST"}, "create");
+    return current();
   })();
   try { return await initializing; } finally { initializing = undefined; }
 }
-export function forgetSession() { try { sessionStorage.removeItem(SESSION_KEY); } catch { /* No persisted credential. */ } }
 
 export const groups = [
   { name: ["Application setup","आवेदन का क्षेत्र","விண்ணப்ப விவரம்"], keys: ["service","jurisdiction"] },

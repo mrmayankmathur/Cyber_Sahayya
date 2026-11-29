@@ -51,6 +51,14 @@ class IntakeAliases(BaseModel):
     jurisdiction: list[str]
 
 
+class SectionNote(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    section: str
+    label: dict[Literal["hi", "en", "ta"], str]
+    source: str
+
+
 class Workflow(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -64,6 +72,8 @@ class Workflow(BaseModel):
     demo_fields: dict[str, DemoField]
     sources: dict[str, Source]
     checklist: list[ChecklistItem]
+    official_coverage: list[SectionNote]
+    document_guidance: list[SectionNote]
     example_profile: ExampleProfile
     intake_aliases: IntakeAliases
 

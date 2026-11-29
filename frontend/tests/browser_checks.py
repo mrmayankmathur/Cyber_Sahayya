@@ -1,6 +1,7 @@
 """Exercise the running mobile UI with Playwright and inspect both downloaded PDFs."""
 
 import argparse
+import gzip
 import json
 import os
 import platform
@@ -13,6 +14,25 @@ from pathlib import Path
 from playwright.sync_api import expect, sync_playwright
 from pypdf import PdfReader
 from summary_playback import check_summary_playback
+
+
+def initial_js_budget(page):
+    """Measure the browser-negotiated encoded bytes of a cold, hydrated production route."""
+    # The caller already waited for the document load and a hydrated session control.
+    # Long-lived connections do not contribute to the initial JavaScript payload.
+    scripts = page.evaluate("""() => performance.getEntriesByType('resource')
+      .filter(e => new URL(e.name).pathname.endsWith('.js'))
+      .map(e => ({url:e.name, encoded:e.encodedBodySize, decoded:e.decodedBodySize}))""")
+    chunks = {script["url"]: script for script in scripts}
+    assert chunks and all(chunk["encoded"] > 0 for chunk in chunks.values())
+    external = sum(chunk["encoded"] for chunk in chunks.values())
+    inline = page.locator("script:not([src])").all_text_contents()
+    inline_gzip = len(gzip.compress("\n".join(inline).encode(), compresslevel=6, mtime=0)) if inline else 0
+    total = external + inline_gzip
+    assert total <= 200 * 1024, f"Initial JS: {total:,} compressed bytes exceeds 200 KiB"
+    return {"chunks": len(chunks), "external_encoded_bytes": external,
+            "external_decoded_bytes": sum(chunk["decoded"] for chunk in chunks.values()),
+            "inline_scripts_gzip_bytes": inline_gzip, "total_bytes": total, "budget_bytes": 200 * 1024}
 
 
 def official_sources_check(browser, url):
@@ -101,9 +121,9 @@ def language_recovery_check(browser, url):
         assert len(uploads) == 4
         assert all(r.headers["content-type"].startswith("application/json") for r in uploads[1:])
     finally:
-        secret = page.evaluate("sessionStorage.getItem('nagrik-session-v1')")
-        if secret:
-            ctx.request.delete(url + "/v1/sessions/current", headers={"Authorization": "Bearer " + secret},
+        current = ctx.request.get(url + "/v1/sessions/current")
+        if current.ok:
+            ctx.request.delete(url + "/v1/sessions/current", headers={"Origin": url, "X-CSRF-Token": current.json()["csrf_token"]},
                                data={"confirm": True})
         ctx.close()
 
@@ -202,9 +222,13 @@ def main(url, report_path):
             });}
             return originalFetch.apply(this,arguments);
           };""")
-        errors, turns = [], []
+        errors, turns, audio_reads = [], [], []
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.on("request", lambda req: turns.append(req) if req.url.endswith("/v1/voice-turns") else None)
+        page.on("request", lambda req: audio_reads.append(req.url) if req.url.endswith("/audio") else None)
+        js_encodings = set()
+        page.on("response", lambda res: js_encodings.add(res.headers.get("content-encoding", "identity"))
+                if res.url.endswith(".js") else None)
         page.goto(url)
         btn = page.get_by_role
 
@@ -230,16 +254,29 @@ def main(url, report_path):
         assert cfg["llm_path"] == "unavailable" or cfg["llm_path"].startswith("litellm/gemini-")
         evidence.update(stt=cfg["stt_path"], tts=cfg["tts_path"])
         expect(button("Review draft")).to_be_enabled()
+        evidence["initial_js"] = {**initial_js_budget(page), "content_encodings": sorted(js_encodings)}
+        private_cookie = next(cookie for cookie in ctx.cookies() if cookie["name"] == "nagrik_session")
+        assert private_cookie["httpOnly"] and private_cookie["sameSite"] == "Strict"
+        assert "nagrik_session=" not in page.evaluate("document.cookie")
+        assert not page.evaluate("sessionStorage.getItem('nagrik-session-v1')")
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         watch_turn(button("English").click)
         button("Review draft").click()
         expect(page.get_by_role("dialog")).to_be_visible()
         expect(page.get_by_text("Still needed", exact=True).first).to_be_visible()
         assert not button("Approve and create PDFs").count()
-        button("Continue application").click()
+        watch_turn(button("Continue application").click)
         for answer in ("I need an income certificate", "I live in Burari", "My name is Asha Udaharan", "For a scholarship",
                        "House 7 Lane 2 Burari Delhi", "Myself", "Tailoring"):
             say(answer)
+        amount_only = say("My income is 14300 rupees")
+        assert amount_only["changed_fields"]["last_month_income_inr"]["value"] == 14_300
+        state = ctx.request.get(url + "/v1/sessions/current").json()
+        assert "income_period" not in state["fields"] and state["pending_context"]["field"] == "income_period"
+        expect(page.locator(".voice-core h2")).to_have_text(amount_only["display_text"])
+        period = say("Last month")
+        assert period["changed_fields"]["income_period"]["value"] == "last month"
+        evidence["checks"].append("An amount without a period prompted clarification; the next answer set the period.")
         button("Try sample audio").click()
         page.get_by_label("Choose a sample").select_option("en-income")
         expect(page.get_by_text(re.compile("These recordings are synthetic"))).to_be_visible()
@@ -254,7 +291,9 @@ def main(url, report_path):
         evidence["checks"].append("Labelled sample preview makes zero turn requests; explicit use sends WAV.")
 
         # Interrupt the reply service once, *after* the new value commits.
-        page.route("**/v1/voice-turns/*/audio", lambda route: route.abort(), times=1)
+        english = next(locale for locale in cfg["locales"] if locale["code"] == "en-IN")
+        if english["tts_path"] != "unavailable":
+            page.route("**/v1/voice-turns/*/audio", lambda route: route.abort(), times=1)
         amount = say("Last month I earned 18700 rupees")
         assert amount["changed_fields"]["last_month_income_inr"]["value"] == 18_700
         if amount["audio"]:
@@ -265,8 +304,8 @@ def main(url, report_path):
             assert len(turns) == count
             evidence["checks"].append("Playback failure reports saved value; replay makes zero turn requests.")
         button("Make a correction").click()
-        corrected = say("Not 18700, it was 16400", correct=True)
-        assert corrected["changed_fields"]["last_month_income_inr"]["value"] == 16_400
+        corrected = say("Not 18700, it was 12000", correct=True)
+        assert corrected["changed_fields"]["last_month_income_inr"]["value"] == 12_000
         for answer in ("every month", "242000"):
             say(answer)
         summary = say("unknown")
@@ -275,11 +314,11 @@ def main(url, report_path):
             expect(page.get_by_text("Speaking", exact=True).first).to_be_visible(timeout=60000)
         button("Review draft").click()
         dlg = page.get_by_role("dialog")
-        expect(dlg.get_by_text("₹16,400", exact=False).first).to_be_visible()
+        expect(dlg.get_by_text("₹12,000", exact=False).first).to_be_visible()
         expect(dlg.get_by_text("₹2,42,000", exact=False).first).to_be_visible()
         if cfg["tts_path"] != "unavailable":
             # Resume the same authenticated review without another turn or field write.
-            assert "16,400" in summary["display_text"] and "2,42,000" in summary["display_text"]
+            assert "12,000" in summary["display_text"] and "2,42,000" in summary["display_text"]
             stop = dlg.get_by_role("button", name="Stop playback", exact=True)
             if stop.count():
                 stop.click()
@@ -288,9 +327,30 @@ def main(url, report_path):
                 button("Listen to summary").click()
             assert len(turns) == count
             evidence["checks"].append("Full current summary and recovery playback used the same authenticated audio resource.")
-        with page.expect_response(lambda r: r.url.endswith("/v1/approve"), timeout=90000) as accepted:
+        expect(dlg.get_by_text("Official sections left unfilled", exact=True)).to_be_visible()
+        expect(dlg.get_by_text("Documents in the official guidance", exact=True)).to_be_visible()
+        for kind in ("filled_application", "demo_slip"):
+            assert ctx.request.get(url + "/v1/artifacts/" + kind).status == 404
+        with page.expect_response(lambda r: r.url.endswith("/v1/voice-turns"), timeout=90000) as accepted:
             button("Approve and create PDFs").click()
         assert accepted.value.ok
+        completion = accepted.value.json()
+        assert completion["system_action"] == "approve" and completion["audio"]
+        completion_audio = url + completion["audio"]["url"]
+        expect(dlg.get_by_text(completion["display_text"], exact=True)).to_be_visible()
+        assert "not" in completion["display_text"].lower() and "submitted" in completion["display_text"].lower()
+        expect(page.get_by_text("Speaking", exact=True).first).to_be_visible(timeout=30000)
+        assert audio_reads.count(completion_audio) == 1
+        visitor = browser.new_context(base_url=url)
+        try:
+            other = visitor.request.post("/v1/sessions", headers={"Origin": url, "X-CSRF-Token": "create"})
+            assert other.ok
+            for path in completion["approval"]["artifacts"].values():
+                assert visitor.request.get(path).status == 404
+            assert visitor.request.delete("/v1/sessions/current", data={"confirm": True},
+                headers={"Origin": url, "X-CSRF-Token": other.json()["csrf_token"]}).ok
+        finally:
+            visitor.close()
         for kind, label in (("filled_application", "Filled application"), ("demo_slip", "Demo acknowledgement")):
             with page.expect_download() as item:
                 dlg.get_by_role("button", name=label, exact=True).click()
@@ -299,13 +359,22 @@ def main(url, report_path):
             text = " ".join(p.extract_text() or "" for p in PdfReader(BytesIO(data)).pages)
             if kind == "filled_application":
                 compact = re.sub(r"[\s,]", "", text)
-                for expected in [16400, 242000]:
+                for expected in [12000, 242000]:
                     assert re.search(r"(?<!\d)" + str(expected) + r"(?!\d)", compact)
                 assert not re.search(r"(?<!\d)18700(?!\d)", compact)
-            else:
-                assert "government portal par submit nahi hua" in " ".join(text.split())
-        evidence["checks"].append("Edited income 18,700 → 16,400; annual family income 2,42,000; both PDFs validated.")
+            assert "DEMO DRAFT — NOT SUBMITTED" in " ".join(text.split())
+        evidence["checks"].append("Edited income 18,700 → 12,000; annual family income 2,42,000; both PDFs validated.")
         button("Close").click()
+        resumed_page = ctx.new_page()
+        resumed_page.on("request", lambda req: audio_reads.append(req.url) if req.url.endswith("/audio") else None)
+        resumed_page.goto(url)
+        expect(resumed_page.locator(".voice-core h2")).to_have_text(completion["display_text"])
+        assert audio_reads.count(completion_audio) == 1
+        with resumed_page.expect_response(lambda r: r.url == completion_audio and r.ok):
+            resumed_page.get_by_role("button", name="Replay draft status", exact=True).click()
+        assert audio_reads.count(completion_audio) == 2
+        resumed_page.close()
+        evidence["checks"].append("Approval played one completion notice. A restored session replayed the authenticated draft status only after an explicit tap.")
 
         if cfg["stt_path"] != "unavailable":
             before = page.locator("progress").get_attribute("value")
@@ -363,6 +432,8 @@ def main(url, report_path):
         button("Delete this session").click()
         button("Delete session").click()
         expect(page.get_by_role("heading", name="Session closed")).to_be_visible()
+        for path in completion["approval"]["artifacts"].values():
+            assert ctx.request.get(url + path).status == 401
         assert not errors, errors
         evidence["checks"].append("Confirmed deletion closed the private session. No uncaught page errors.")
         ctx.close()

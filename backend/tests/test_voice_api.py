@@ -21,7 +21,7 @@ from app.models import Approval, DemoSession, DraftArtifact, VoiceTurn
 def client(postgres_url):
     from app.main import app
 
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://localhost:8000", headers={"Origin": "http://localhost:8000"}) as client:
         yield client
 
 
@@ -34,11 +34,14 @@ def offline_providers(monkeypatch):
 class Citizen:
     def __init__(self, client):
         self.client = client
-        response = client.post("/v1/sessions")
+        response = client.post("/v1/sessions", headers={"X-CSRF-Token": "create"})
         assert response.status_code == 201, response.text
         created = response.json()
         self.session_id = UUID(created["session_id"])
-        self.headers = {"Authorization": f"Bearer {created['secret']}"}
+        self.headers = {"Cookie": "nagrik_session=" + response.cookies["nagrik_session"],
+                        "X-CSRF-Token": created["csrf_token"]}
+        # Multiple simulated citizens share a transport in the concurrent-lock tests.
+        client.cookies.clear()
         self.revision = created["revision"]
 
     def state(self):
@@ -206,6 +209,7 @@ def test_voice_flow_correction_review_approval_and_deletion(client, pg_engine):
         else:
             assert "government portal par submit nahi hua" in " ".join(pdf_text.split())
         assert other.download(kind).status_code in (403, 404, 409)
+        assert client.get(approval["artifacts"][kind], headers=other.headers).status_code in (404, 409)
         assert client.get(f"/v1/artifacts/{kind}").status_code == 401
 
     citizen.say("Saalana family income 1,20,000 nahi, 1,30,000 thi")
@@ -218,6 +222,13 @@ def test_voice_flow_correction_review_approval_and_deletion(client, pg_engine):
     final_turn = citizen.post({**citizen.request("Main approve karti hoon"),
                                "snapshot_hash": updated["snapshot_hash"]})
     assert final_turn.is_success, final_turn.text
+    replacement = final_turn.json()["approval"]
+    assert replacement["approval_id"] != approval["approval_id"]
+    for url in approval["artifacts"].values():
+        assert client.get(url, headers=citizen.headers).status_code == 404
+    replaced_pdf = client.get(replacement["artifacts"]["filled_application"], headers=citizen.headers)
+    amounts = "".join(page.extract_text() or "" for page in PdfReader(BytesIO(replaced_pdf.content)).pages)
+    assert "1,30,000" in amounts and "12,000" in amounts and "1,20,000" not in amounts
 
     def remove(confirmed):
         return client.request("DELETE", "/v1/sessions/current", headers=citizen.headers,
@@ -230,7 +241,8 @@ def test_voice_flow_correction_review_approval_and_deletion(client, pg_engine):
             Approval.session_id == citizen.session_id)))
     assert len(approvals) == 2
     assert remove(True).status_code == 204
-    assert citizen.download("demo_slip").status_code == 401
+    for url in final_turn.json()["approval"]["artifacts"].values():
+        assert client.get(url, headers=citizen.headers).status_code == 401
     assert other.state()["fields"] == {}
     with pg_engine.connect() as conn:
         assert conn.scalar(select(func.count()).select_from(DraftArtifact).where(
@@ -427,6 +439,58 @@ def test_audio_digest_replay_and_provider_calls_outside_db_lock(client, pg_engin
         assert voice_url not in str(outcome)
 
 
+def test_expiry_blocks_both_downloads_before_cascading_purge(client, pg_engine, monkeypatch, blank_pdf):
+    from sqlalchemy import update
+    from app.main import sweep
+    from app.models import ReviewSnapshot
+
+    monkeypatch.setattr("app.main.sweep", lambda: None)
+    monkeypatch.setattr("app.engine.render_artifacts", lambda *args, **kwargs: (blank_pdf, blank_pdf))
+    citizen = Citizen(client)
+    for text in ("Hindi", "Aay praman patra", "Main Burari se hoon", "Mera naam Asha Udaharan hai",
+                 "Beti ki scholarship ke liye", "Gali 5, Burari, Delhi", "Meri khud ki kamai", "Silai",
+                 "Pichhle mahine baarah hazaar kamaye", "har mahine", "ek lakh bees hazaar", "pata nahi"):
+        citizen.say(text)
+    approval = citizen.approve(citizen.review()).json()
+    artifact_id = UUID(approval["approval_id"])
+    links = list(approval["artifacts"].values())
+    assert len(links) == 2
+    assert all(client.get(url, headers=citizen.headers).status_code == 200 for url in links)
+    with pg_engine.begin() as conn:
+        conn.execute(update(DemoSession).where(DemoSession.session_id == citizen.session_id)
+                     .values(expires_at=func.clock_timestamp()))
+    assert all(client.get(url, headers=citizen.headers).status_code == 401 for url in links)
+    assert citizen.post(citizen.request("Hindi")).status_code == 401
+    pdfs = select(func.count()).select_from(DraftArtifact).where(DraftArtifact.approval_id == artifact_id)
+    with pg_engine.connect() as conn:
+        assert conn.scalar(pdfs) == 2
+    sweep()
+    with pg_engine.connect() as conn:
+        assert conn.scalar(pdfs) == 0
+        for model in (DemoSession, Approval, ReviewSnapshot, VoiceTurn):
+            assert not conn.scalar(select(model.session_id).where(model.session_id == citizen.session_id).limit(1))
+
+
+def test_microphone_upload_remains_in_memory(client, monkeypatch):
+    from tempfile import SpooledTemporaryFile
+    from app.providers import Recognition
+    from app.turn_input import MAX_MULTIPART
+
+    citizen = Citizen(client)
+    monkeypatch.setattr(SpooledTemporaryFile, "rollover", lambda *_: pytest.fail("Audio reached disk"))
+    monkeypatch.setattr("app.providers.transcribe", lambda *_: Recognition("Hindi", "hi-IN", "test-stt"))
+
+    def upload(size):
+        return client.post("/v1/voice-turns", headers=citizen.headers,
+                           data={"turn_id": str(uuid4()), "expected_revision": citizen.revision},
+                           files={"audio": ("synthetic.wav", b"x" * size, "audio/wav")})
+
+    assert upload(1024 * 1024 + 4096).is_success
+    before = citizen.state()
+    assert upload(MAX_MULTIPART + 1).status_code == 413
+    assert citizen.state() == before
+
+
 def test_private_endpoints_require_session_secret(client):
     citizen, other = Citizen(client), Citizen(client)
     body = citizen.request("Hindi")
@@ -509,7 +573,8 @@ def test_judge_fixture_replays_and_upgrades_only_its_original_turn(client, pg_en
         scenarios = yaml.safe_load(stream)["sessions"]
     judge = next(item for item in scenarios if item["scenario"] == "judge_before_correction")
     recorded = judge["recorded_turns"][0]
-    headers = {"Authorization": "Bearer " + judge["test_secret"]}
+    from app.session_cookie import csrf_token
+    headers = {"Cookie": "nagrik_session=" + judge["test_secret"], "X-CSRF-Token": csrf_token(judge["test_secret"])}
     request = {"turn_id": recorded["turn_id"], "expected_revision": recorded["expected_revision"],
                "text": recorded["user_text"]}
     turn_key = (VoiceTurn.session_id == UUID(judge["session_id"]), VoiceTurn.turn_id == UUID(request["turn_id"]))
@@ -620,6 +685,42 @@ def test_failed_recognition_has_no_application_effect_or_second_stt(client, monk
                                files={"audio": ("clip.wav", b"unrecognized audio", "audio/wav")})
         assert response.status_code == 422 and "repeat" in response.json()["detail"]
     assert calls == [1] and citizen.state() == state
+
+
+def test_sarvam_outage_replays_once_and_allows_typed_correction(client, monkeypatch):
+    import httpx
+    from app import local_speech, providers
+
+    citizen = Citizen(client)
+    citizen.say("Hindi")
+    citizen.say("Meri income 15 hazaar hai")
+    consent = client.post("/v1/sessions/current/voice-consent", headers=citizen.headers, json={"allow": True})
+    assert consent.is_success
+    before = citizen.state()
+    assert before["fields"]["last_month_income_inr"]["value"] == 15_000
+
+    monkeypatch.setenv("SARVAM_API_KEY", "synthetic-test-key")
+    monkeypatch.setattr(providers, "verified_stt", {"hi-IN"})
+    calls = []
+
+    def unavailable(url, **kwargs):
+        calls.append(url)
+        return httpx.Response(503, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(providers.httpx, "post", unavailable)
+    data = {"turn_id": str(uuid4()), "expected_revision": citizen.revision}
+    files = {"audio": ("recording.wav", local_speech.sample_bytes("hi-income"), "audio/wav")}
+    first = client.post("/v1/voice-turns", headers=citizen.headers, data=data, files=files)
+    replay = client.post("/v1/voice-turns", headers=citizen.headers, data=data, files=files)
+    assert first.status_code == replay.status_code == 503
+    assert first.json() == replay.json()
+    assert first.json()["speech_meta"]["stt_path"] == providers.stt_path("hi-IN")
+    assert calls == ["https://api.sarvam.ai/speech-to-text"]
+    assert citizen.state() == before
+
+    correction = citizen.say("Nahi meri income 12 hazaar hai mahine ki")
+    assert correction["speech_meta"]["stt_path"] == "text"
+    assert citizen.state()["fields"]["last_month_income_inr"]["value"] == 12_000
 
 
 def test_spoken_language_confirmation_uses_hint_before_pin(client, monkeypatch):
@@ -875,6 +976,81 @@ def test_offline_rules_leave_document_question_review_and_approval_intact(client
     citizen.say("मैं बुराड़ी में नहीं रहती, मैं नोएडा में रहती हूँ")
     assert citizen.state()["jurisdiction_id"] is None
     assert citizen.download("filled_application").status_code in {404, 409}
+    assert citizen.approve(review).status_code == 409
+
+
+def test_private_pdf_pair_retries_after_second_render_failure(client, pg_engine, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from app import engine
+    from app.models import ApplicationStatus
+
+    citizen = Citizen(client)
+    for text in ("Hindi", "Aay praman patra", "Burari", "Mera naam Asha Udaharan hai",
+                 "Beti ki scholarship ke liye", "Gali 5 Burari Delhi", "Meri khud ki kamai", "Silai",
+                 "Pichhle mahine pandrah hazaar kamaye", "Pandrah nahi, baarah hazaar the", "har mahine",
+                 "do lakh chaalis hazaar", "pata nahi"):
+        citizen.say(text)
+    review = citizen.review()
+    assert review["complete"]
+    request = {**citizen.request("मंज़ूर है"), "snapshot_hash": review["snapshot_hash"]}
+
+    def counts():
+        with pg_engine.connect() as db:
+            approvals = select(Approval.approval_id).where(Approval.session_id == citizen.session_id)
+            return (len(db.scalars(approvals).all()),
+                    db.scalar(select(func.count()).select_from(DraftArtifact).where(DraftArtifact.approval_id.in_(approvals))))
+
+    def fail_on_slip(*_):
+        raise RuntimeError("synthetic private information in Chromium error")
+
+    assert counts() == (0, 0)
+    with monkeypatch.context() as patch:
+        patch.setattr("app.artifacts._render_slip", fail_on_slip)
+        failed = citizen.post(request)
+    assert failed.status_code == 503 and "synthetic private" not in failed.text
+    assert counts() == (0, 0)
+    assert citizen.state()["status"] == ApplicationStatus.READY_FOR_REVIEW
+    assert citizen.download("filled_application").status_code == 404
+    assert citizen.download("demo_slip").status_code == 404
+
+    render = engine.render_artifacts
+    started, proceed = Event(), Event()
+
+    def hold_render(*args):
+        started.set()
+        assert proceed.wait(15)
+        return render(*args)
+
+    with monkeypatch.context() as patch, ThreadPoolExecutor(max_workers=1) as worker:
+        patch.setattr(engine, "render_artifacts", hold_render)
+        finished = worker.submit(citizen.post, request)
+        try:
+            assert started.wait(15)
+            assert citizen.post(request).status_code == 423
+            assert counts() == (0, 0)
+        finally:
+            proceed.set()
+        result = finished.result(timeout=60)
+    assert result.status_code == 200, result.text
+    turn = result.json()
+    assert counts() == (1, 2) and citizen.state()["status"] == ApplicationStatus.DRAFT_GENERATED
+    assert turn["revision"] == review["revision"] and "सरकारी पोर्टल" in turn["tts_text"]
+    assert turn["speech_meta"]["tts_path"].startswith("bundled/sarvam/")
+    heard = client.get(turn["audio"]["url"], headers=citizen.headers)
+    assert heard.is_success and heard.content[:4] == b"RIFF"
+    assert client.get(turn["audio"]["url"]).status_code == 401
+    patch_render = lambda *_: pytest.fail("A retry rendered the approved pair a second time")
+    monkeypatch.setattr(engine, "render_artifacts", patch_render)
+    assert citizen.post(request).json() == turn
+    assert citizen.approve(review).json()["approval_id"] == turn["approval"]["approval_id"]
+    duplicate = citizen.say("मंज़ूर है")
+    assert duplicate["system_action"] == "already_generated" and duplicate["audio"] is None
+    assert citizen.say("phir bolo")["speech_meta"]["tts_path"] == turn["speech_meta"]["tts_path"]
+    assert counts() == (1, 2)
+    citizen.say("Saalana family income ab teen lakh hai")
+    assert client.get(turn["audio"]["url"], headers=citizen.headers).status_code == 404
     assert citizen.approve(review).status_code == 409
 
 

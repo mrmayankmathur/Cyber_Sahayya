@@ -79,7 +79,9 @@ class DemoSession(_CreatedAt, Base):
     consents: Mapped[dict[str, Any]] = mapped_column(
         pg.JSONB, server_default=sa.text("'{}'::jsonb")
     )
-    expires_at: Mapped[datetime] = mapped_column(pg.TIMESTAMP(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(
+        pg.TIMESTAMP(timezone=True), server_default=sa.text("now() + interval '2 hours'")
+    )
     updated_at: Mapped[datetime] = mapped_column(
         pg.TIMESTAMP(timezone=True), server_default=sa.text("now()"),
         server_onupdate=sa.FetchedValue(),

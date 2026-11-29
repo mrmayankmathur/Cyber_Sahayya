@@ -1,7 +1,6 @@
 """Exercise a browser's user-gesture requirement with an authenticated review and a test WAV."""
 
 import io
-import json
 import wave
 from uuid import uuid4
 
@@ -10,18 +9,16 @@ from playwright.sync_api import expect
 
 def check_summary_playback(browser, url):
     context = browser.new_context(base_url=url)
-    created = context.request.post("/v1/sessions")
+    created = context.request.post("/v1/sessions", headers={"Origin": url, "X-CSRF-Token": "create"})
     assert created.ok
     session = created.json()
-    headers = {"Authorization": "Bearer " + session["secret"]}
+    headers = {"Origin": url, "X-CSRF-Token": session["csrf_token"]}
     try:
         selected = context.request.post("/v1/voice-turns", headers=headers, data={
             "turn_id": str(uuid4()), "expected_revision": session["revision"], "text": "English",
         })
         assert selected.ok and selected.json()["locale"] == "en-IN"
         page = context.new_page()
-        page.add_init_script("if (location.origin === new URL(" + json.dumps(url) + ").origin) "
-                             "sessionStorage.setItem('nagrik-session-v1'," + json.dumps(session["secret"]) + ");")
         page.add_init_script("""{
           const play = HTMLMediaElement.prototype.play;
           window.summaryPlayed = false;
@@ -48,7 +45,7 @@ def check_summary_playback(browser, url):
             route.fulfill(json=result)
 
         def voice(route):
-            assert route.request.header_value("Authorization") == headers["Authorization"]
+            assert "nagrik_session=" in (route.request.header_value("cookie") or "")
             audio_reads.append(route.request.url)
             route.fulfill(content_type="audio/wav", body=wav.getvalue())
 

@@ -8,7 +8,7 @@ from app.field_values import (
     AMOUNT, ANNUAL, CORRECTION, FAMILY, OWN_INCOME, correction_parts, field_value,
     frequency, from_proposal, named_field, period, personal_rate, requested_edit,
 )
-from app.indian_numbers import amount_in_rupees, normalize
+from app.indian_numbers import amount_in_rupees, is_amount_phrase, normalize
 from app.registry import Workflow
 
 
@@ -75,6 +75,9 @@ def _information_request(text: str) -> bool:
     words = re.sub(r"[.,;:!?।？]", " ", clean).split()
     if "?" in clean or "？" in clean or _QUESTION_WORDS.intersection(words):
         return True
+    if clean.startswith("do ") and is_amount_phrase(clean):
+        # "Do lakh" is a Hindi amount. English questions such as "do I need proof" still follow below.
+        return False
     if re.match(r"(?:who|what|when|where|why|which|how|is|are|was|were|do|does|did|can|could|would|should|must|may|will|if|agar|अगर|यदि)\s", clean):
         return True
     if re.search(r"\b(?:tell me|want to know|wondering|can i|do i|should i|must i|will i|would i)\b", clean):
@@ -478,6 +481,8 @@ def plan_turn(workflow: Workflow, fields: dict, context: dict, locale: str | Non
     current = context.get("field") or (waiting if waiting in workflow.demo_fields else None) or _required(workflow, fields)
     if command in _REPEAT:
         return Plan({}, context, locale, "repeat", question)
+    if phase == "COMPLETED" and command in _APPROVE | _YES:
+        return Plan({}, context, locale, "already_generated", question)
     if command in _EXPLAIN:
         explanation = (_wording(workflow.demo_fields[current].explanation, locale)
                        if current in workflow.demo_fields else

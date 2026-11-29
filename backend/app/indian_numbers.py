@@ -25,7 +25,7 @@ _SMALL.update({
     "char": 4, "panch": 5, "पांच": 5, "chhe": 6, "छः": 6, "छह": 6, "sat": 7, "atth": 8,
     "gyaarah": 11, "barah": 12, "bara": 12, "pandhra": 15, "pandra": 15, "pandara": 15,
     "पन्द्रह": 15, "bis": 20,
-    "chalis": 40, "pachas": 50, "sath": 60, "nabey": 90, "dedh": 1.5, "डेढ़": 1.5,
+    "chalis": 40, "chaalis": 40, "pachas": 50, "sath": 60, "nabey": 90, "dedh": 1.5, "डेढ़": 1.5,
     "dhai": 2.5, "ढाई": 2.5,
 })
 _HUNDRED = {"hundred", "hundreds", "sau", "सौ"}
@@ -93,6 +93,11 @@ def is_money_answer(text: str) -> bool:
         r"pichh?le? mahine|last month|annual|saalana|salana|yearly|paaye|mile)\b|आय|इनकम|आमदनी|आमदानी|कमाई|कमाए|कमाये|अर्जित|मिले|पिछले महीने|வருமானம்|சம்பாதி|தொகை|சம்பளம்|கிடைத்த|கடந்த மாதம்", text,
     ):
         return True
+    return is_amount_phrase(text)
+
+
+def is_amount_phrase(text: str) -> bool:
+    """Does the normalized utterance consist entirely of a number and its currency/filler words?"""
     return all(token[0].isdigit() or token in _SMALL or token in _SCALES or token in _HUNDRED
                or token in _JOINS or token in _FILLERS or token in ".,।-"
                for token in _TOKEN.findall(text))

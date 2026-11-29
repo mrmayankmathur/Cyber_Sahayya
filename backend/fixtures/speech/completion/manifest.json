@@ -1,0 +1,17 @@
+{
+  "hi-IN": {
+    "text": "आपका डेमो ड्राफ्ट तैयार है। इसे सरकारी पोर्टल पर जमा नहीं किया गया है।",
+    "sha256": "2848ff499d82b0218d6600ff803b9685c1f04a608de32b4e51b4db19ab5711f9",
+    "tts_path": "bundled/sarvam/bulbul:v3/shubh"
+  },
+  "en-IN": {
+    "text": "Your demo draft is ready. It has not been submitted to the government portal.",
+    "sha256": "faa4fafe08c541186f4dec7ef796d887ee17fb09a2e9b6a9c56c12d068d02646",
+    "tts_path": "bundled/sarvam/bulbul:v3/shubh"
+  },
+  "ta-IN": {
+    "text": "உங்கள் மாதிரி விண்ணப்ப வரைவு தயாராக உள்ளது. இது அரசு இணையதளத்தில் சமர்ப்பிக்கப்படவில்லை.",
+    "sha256": "dd6f4587fcde9ac0dad59fd6c7f742a081048920d81c7d04f4911ea625fd6120",
+    "tts_path": "bundled/sarvam/bulbul:v3/shubh"
+  }
+}

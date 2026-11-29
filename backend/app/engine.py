@@ -1,4 +1,4 @@
-"""Citizen operations. Only the bearer digest can select an application at the API boundary."""
+"""Citizen operations scoped to the current browser session cookie."""
 
 import base64
 import binascii
@@ -12,13 +12,17 @@ from sqlalchemy.orm import Session
 
 from app import local_speech, providers
 from app.artifacts import render_artifacts
+from app.completion import completion_audio, completion_clip
 from app.database import SessionLocal
 from app.dialogue import direct_request, language_turn, plan_turn, recognition_locale, refreshed_intake_context
 from app.knowledge import RuleAnswer, answer_rule_question
 from app.spoken import tts_text
 from app.models import ApplicationStatus, Approval, ArtifactKind, DemoSession, DraftArtifact, ReviewSnapshot, VoiceTurn
 from app.registry import load_workflow
-from app.review import approval_question, approve_review, current_progress, prepare_review, review_result, store_pdfs
+from app.review import (
+    approval_question, approve_review, current_progress, prepare_review, require_current_review,
+    review_result, review_summary, store_pdfs,
+)
 from app.storage import (
     FieldValue, SessionBusy, SessionUnavailable, StaleRevision, apply_fields, create_session, hash_secret, lock_session,
 )
@@ -26,6 +30,10 @@ from app.turn_input import IncomingTurn, normalize_text
 
 
 class MissingResource(Exception):
+    pass
+
+
+class ArtifactRenderFailed(Exception):
     pass
 
 
@@ -42,10 +50,10 @@ def _citizen(db: Session, secret: str) -> DemoSession:
     return row
 
 
-def start() -> dict:
+def start() -> tuple[dict, str]:
     with SessionLocal.begin() as db:
         row, secret = create_session(db)
-        return {"session_id": row.session_id, "secret": secret, "expires_at": row.expires_at, "revision": row.revision}
+        return {"session_id": row.session_id, "expires_at": row.expires_at, "revision": row.revision}, secret
 
 
 def state(secret: str) -> DemoSession:
@@ -88,14 +96,24 @@ def progress(secret: str, expected_revision: int | None = None) -> dict:
         if expected_revision is None:
             return current_progress(row)
         snapshot = prepare_review(db, row.session_id, expected_revision)
-        return review_result(snapshot.revision, snapshot.snapshot_hash, snapshot.payload)
+        return review_result(snapshot.revision, snapshot.snapshot_hash, snapshot.payload,
+                             review_summary(snapshot.payload, generated=row.status == ApplicationStatus.DRAFT_GENERATED))
 
 
 def _approve(db: Session, row: DemoSession, revision: int, digest: str) -> dict:
     approval = approve_review(db, row.session_id, revision, digest)
     if row.status != ApplicationStatus.DRAFT_GENERATED:
-        snapshot = db.get(ReviewSnapshot, (row.session_id, revision))
-        application, slip = render_artifacts(snapshot.payload, f"DEMO-{approval.approval_id}", approval.created_at)
+        snapshot = db.execute(select(ReviewSnapshot).where(
+            ReviewSnapshot.session_id == approval.session_id, ReviewSnapshot.revision == approval.revision,
+            ReviewSnapshot.snapshot_hash == approval.snapshot_hash,
+        )).scalar_one()
+        try:
+            application, slip = render_artifacts(snapshot.payload, f"DEMO-{approval.approval_id}", datetime.now(UTC))
+            if not all(pdf.startswith(b"%PDF-") and pdf.rstrip().endswith(b"%%EOF") for pdf in (application, slip)):
+                raise ValueError("Incomplete PDF pair")
+        except Exception:
+            # Chromium errors may contain page text. Roll back both files without logging the document.
+            raise ArtifactRenderFailed from None
         store_pdfs(db, row.session_id, approval.approval_id, filled_application=application, demo_slip=slip)
     return {
         "approval_id": str(approval.approval_id), "revision": revision,
@@ -116,14 +134,13 @@ def download(secret: str, kind: str, approval_id: UUID | None) -> bytes:
         row = _citizen(db, secret)
         if kind not in ARTIFACTS or row.status != ApplicationStatus.DRAFT_GENERATED:
             raise MissingResource
-        workflow = load_workflow(row.service_id, row.jurisdiction_id)
-        if workflow.config_hash != row.config_hash:
-            raise StaleRevision("Review the updated workflow before downloading")
+        snapshot = require_current_review(db, row)
         query = select(DraftArtifact.pdf_bytes).join(Approval).join(
             DemoSession, DemoSession.session_id == Approval.session_id,
         ).where(
             DemoSession.session_id == row.session_id, DemoSession.revision == Approval.revision,
-            Approval.revision == row.revision, DraftArtifact.kind == ARTIFACTS[kind],
+            Approval.revision == snapshot.revision, Approval.snapshot_hash == snapshot.snapshot_hash,
+            DraftArtifact.kind == ARTIFACTS[kind],
             DemoSession.status == ApplicationStatus.DRAFT_GENERATED, DemoSession.expires_at > func.clock_timestamp(),
         )
         if approval_id is not None:
@@ -274,11 +291,13 @@ def _apply_plan(db, row, workflow, plan, turn):
         if not turn.body.snapshot_hash:
             raise StaleRevision("Supply the hash of the final review to approve it")
         extra["approval"] = _approve(db, row, turn.body.expected_revision, turn.body.snapshot_hash)
+        reply = completion_clip(row.locale)["text"]
     elif action == "review" or (plan.context.get("phase") == "AWAIT_REVIEW"
                                 and (changed or previous_phase != "AWAIT_REVIEW")):
         action = "review"
         snap = prepare_review(db, row.session_id, row.revision)
-        review = review_result(snap.revision, snap.snapshot_hash, snap.payload)
+        review = review_result(snap.revision, snap.snapshot_hash, snap.payload,
+                               review_summary(snap.payload, generated=row.status == ApplicationStatus.DRAFT_GENERATED))
         reply = review["display_text"]
         extra.update(snapshot_hash=snap.snapshot_hash, complete=review["complete"])
     else:
@@ -338,12 +357,19 @@ def voice_turn(secret: str, turn: IncomingTurn) -> dict:
             elif (outcome.status != "needs_context" and context.get("phase") == "COLLECT"
                   and context.get("previous_question")):
                 reply += " " + context["previous_question"]
-        elif outcome.action == "unanswered_question":
+        elif outcome.action in {"unanswered_question", "already_generated"}:
             action, reply, changed, extra = outcome.action, outcome.text, {}, {}
         else:
             action, reply, changed, extra = _apply_plan(db, row, workflow, outcome, turn)
+        if action == "approve":
+            row.pending_context = {**row.pending_context, "completion_turn_id": str(turn.body.turn_id)}
         spoken = tts_text(reply, speech_locale)
         output_path = providers.tts_path(speech_locale)
+        if action == "approve" or (action == "repeat" and context.get("phase") == "COMPLETED"
+                                   and row.status == ApplicationStatus.DRAFT_GENERATED):
+            output_path = completion_clip(speech_locale)["tts_path"]
+        elif action == "already_generated":
+            output_path = "unavailable"
         stored = {"transcript": text, "system_action": action, "changed_fields": changed,
                   "revision": row.revision, "display_text": reply, "tts_text": spoken,
                   "locale": row.locale, "has_audio": output_path != "unavailable",
@@ -365,6 +391,12 @@ def speech(secret: str, turn_id: UUID) -> tuple[bytes, str]:
             raise MissingResource
         text = turn.response_json["tts_text"]
         locale = turn.response_json.get("speech_meta", {}).get("speech_locale") or turn.response_json["locale"]
+        receipt = turn.response_json
+        if receipt.get("speech_meta", {}).get("tts_path", "").startswith("bundled/"):
+            if row.status != ApplicationStatus.DRAFT_GENERATED or row.revision != receipt["revision"]:
+                raise MissingResource
+            require_current_review(db, row)
+            return completion_audio(locale), receipt["speech_meta"]["tts_path"]
     path = providers.tts_path(locale)
     encoded = providers.synthesize(text, locale)
     if not encoded:

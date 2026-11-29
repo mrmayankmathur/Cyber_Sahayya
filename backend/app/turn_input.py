@@ -1,6 +1,7 @@
 import hashlib
 import json
 import unicodedata
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Annotated
 from uuid import UUID
@@ -8,10 +9,37 @@ from uuid import UUID
 from fastapi import HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from starlette.datastructures import UploadFile
+from starlette.formparsers import MultiPartException, MultiPartParser
 
 
 Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 MAX_AUDIO = 8 * 1024 * 1024
+MAX_MULTIPART = MAX_AUDIO + 64 * 1024
+
+
+class _UploadLimit(MultiPartException):
+    pass
+
+
+@asynccontextmanager
+async def _memory_form(request: Request):
+    async def bounded_stream():
+        received = 0
+        async for chunk in request.stream():
+            received += len(chunk)
+            if received > MAX_MULTIPART:
+                raise _UploadLimit("Turn upload exceeds the size limit")
+            yield chunk
+
+    # Starlette normally spills uploads above 1 MiB to a temporary disk file.
+    # The bound is checked before handing each chunk to the in-memory parser.
+    parser = MultiPartParser(request.headers, bounded_stream(), max_files=1, max_fields=5)
+    parser.spool_max_size = MAX_MULTIPART
+    form = await parser.parse()
+    try:
+        yield form
+    finally:
+        await form.close()
 
 
 def normalize_text(text: str) -> str:
@@ -57,7 +85,7 @@ async def read_turn(request: Request) -> IncomingTurn:
                 raise ValueError("Text is required")
             return IncomingTurn(body)
         if content_type == "multipart/form-data":
-            async with request.form(max_files=1, max_fields=5) as form:
+            async with _memory_form(request) as form:
                 if len(form.multi_items()) != len(form):
                     raise ValueError("Duplicate form field")
                 data = dict(form)
@@ -76,6 +104,8 @@ async def read_turn(request: Request) -> IncomingTurn:
                 if len(audio) > MAX_AUDIO:
                     raise HTTPException(413, "Audio exceeds the 8 MiB turn limit")
                 return IncomingTurn(body, audio, media)
-    except (ValueError, ValidationError):
+    except _UploadLimit:
+        raise HTTPException(413, "Turn upload exceeds the size limit") from None
+    except (ValueError, ValidationError, MultiPartException):
         raise HTTPException(422, "Expected a turn ID, revision and exactly one text or audio input") from None
     raise HTTPException(415, "Use application/json or multipart/form-data")
