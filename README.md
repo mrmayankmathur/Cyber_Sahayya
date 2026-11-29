@@ -1,8 +1,10 @@
-# Nagrik Saathi · Burari income-certificate demo
+# Nagrik Saathi
 
-A citizen can speak, type, correct and review a private Burari income-certificate draft on a phone. The page offers Hindi/Hinglish, Tamil and English. After approving the current summary, each visitor can download a filled application and demo slip. PostgreSQL 16 holds the draft until deletion or expiry.
+Nagrik Saathi is a voice-first, multilingual assistant for everyday online services people often visit a cyber café for. We’re building it so people can pay college fees, file grievances, and fill out forms on their phones in their own language. A person should be able to start with “Mujhe college ki fees bharni hai” or “Meri gali mein kachra nahi utha” and get help finding the right portal and next step.
 
 ## Run the demo without keys
+
+The first working example prepares an income-certificate application for Burari, North Delhi. In the keyless demo, use typed answers or labelled audio samples in Hindi/Hinglish, Tamil or English. You can correct an answer, review the summary, and approve the draft to download a filled application and demo slip. PostgreSQL 16 holds the draft until deletion or expiry.
 
 From the root of a fresh checkout, with Docker and Docker Compose running and ports 3000 and 8000 available, run the commands below. Leave `.env` absent. If your shell normally exports provider credentials, clear those variables for this terminal.
 
@@ -68,7 +70,7 @@ Every write supplies the allowed `Origin` and an `X-CSRF-Token` header. To start
 
 ### Text and audio turns
 
-Choose Hindi, Tamil or English and describe what you need. For an income certificate the assistant asks where you live, so it can select the applicable workflow. You can also name the service and locality together. The current application demo covers Burari. This correction example uses the revision returned by the preceding turn.
+Choose Hindi, Tamil or English and describe what you need. In this example, the citizen asks for an income certificate and gives Burari as their locality so the assistant can select the applicable form. They can give both details in one turn. The correction below uses the revision returned by the preceding turn.
 
 ```json
 {
