@@ -38,15 +38,49 @@ _SCALES = {
 _JOINS = {"and", "aur", "और"}
 _TENS = set("twenty thirty forty fifty sixty seventy eighty ninety".split())
 _TOKEN = re.compile(r"\d+(?:,\d+)*(?:\.\d+)?|[a-z]+|[\u0900-\u0963\u0971-\u097f]+|[\u0b80-\u0bff]+|[^\s]")
+_DURATION_UNITS = {
+    "month": ("month", "months", "mahina", "mahine", "maheene", "महीना", "महीने", "महीनों", "माह", "மாதம்", "மாதங்கள்"),
+    "year": ("year", "years", "saal", "साल", "वर्ष", "ஆண்டு", "ஆண்டுகள்", "வருடம்"),
+    "week": ("week", "weeks", "hafte", "हफ्ते", "हफ़्ते", "வாரம்", "வாரங்கள்"),
+    "day": ("day", "days", "din", "दिन", "நாள்", "நாட்கள்"),
+}
+_UNIT_NAMES = {word: unit for unit, words in _DURATION_UNITS.items() for word in words}
+_COUNTED_PERIOD = re.compile(r"(?<!\w)([\da-z\u0900-\u097f\u0b80-\u0bff]+) ("
+                             + "|".join(sorted(_UNIT_NAMES, key=len, reverse=True)) + r")(?=$|[\s.,!?।])")
 _GROUPED = re.compile(r"(?:\d+|\d{1,3}(?:,\d{3})+|\d{1,2}(?:,\d{2})*,\d{3})(?:\.\d+)?$")
 _FILLERS = set("₹ rs inr rupee rupees rupaye rupay rupaiye रुपए रुपये it is was were actually only just exactly the thi tha hai hain ye yeh woh wo bas sirf कुल बस यह वह है थे थी था रुपए रुपे रूपये रुपये ரூபாய் ரூபாய்கள் மட்டும் தான் என் எனது ஆகும்".split())
 _HI_CURRENCY = {"रुपये", "रुपए", "रुपे", "रूपये", "रुपया"}
 _HI_BEFORE_AMOUNT = set(
-    "मैंने हमने उसने उन्होंने मुझे हमें आय कमाई आमदनी आमदानी कमाया कमाए कमाये "
+    "मैंने हमने उसने उन्होंने मुझे हमें आय इनकम कमाई आमदनी आमदानी कमाया कमाए कमाये "
     "मिले मिला मिली वेतन तनख्वाह तनख़्वाह सैलरी मजदूरी मज़दूरी रकम राशि कुल सिर्फ सिर्फ़ "
     "केवल ठीक पूरे महीने माह साल सालाना हफ्ते दिन वर्ष बार अभी पहले बाद से में पर तक की "
     "के का को ने थी है हैं थे था यानी".split()
 ) | _HI_CURRENCY
+
+
+def counted_period(text: str) -> tuple[str, str] | None:
+    """Separate 'three months' from the rupee figure in the same utterance."""
+    for match in _COUNTED_PERIOD.finditer(text):
+        token, word = match.groups()
+        try:
+            count = int(token) if token.isdecimal() else _SMALL.get(tamil_number_text(token))
+        except ValueError:
+            continue
+        if not isinstance(count, int) or count < 1:
+            continue
+        rest = text[:match.start()] + " " + text[match.end():]
+        # In "my income is 5000 mahine ki", 5000 is the amount. A separate
+        # duration either stands alone, is introduced by "for/last", or accompanies an amount.
+        if (re.search(r"(?:income|salary|kamai|कमाई|इनकम|आय|வருமான)", rest)
+                and not any(t[0].isdigit() or t in _SMALL or t in _SCALES for t in _TOKEN.findall(rest))
+                and not re.search(r"(?:for|during|last|pichh?le|पिछले|கடந்த)\s+$", text[:match.start()])):
+            continue
+        unit = _UNIT_NAMES[word]
+        duration = f"one {unit}" if count == 1 else f"{count} {unit}s"
+        if re.search(r"(?:last|past|pichh?le|पिछले|கடந்த)\s+$", text[:match.start()]):
+            duration = f"last {unit}" if count == 1 else f"last {duration}"
+        return duration, rest
+    return None
 
 
 def is_money_answer(text: str) -> bool:
@@ -56,7 +90,7 @@ def is_money_answer(text: str) -> bool:
         return False
     if re.search(
         r"\b(?:income|earn(?:ed|ings)?|received|salary|kamai|kamaye|kamaaye|kamaya|aay|rakam|"
-        r"pichh?le? mahine|last month|annual|saalana|salana|yearly|paaye|mile)\b|आय|कमाई|कमाए|कमाये|अर्जित|मिले|पिछले महीने|வருமானம்|சம்பாதி|தொகை|சம்பளம்|கிடைத்த|கடந்த மாதம்", text,
+        r"pichh?le? mahine|last month|annual|saalana|salana|yearly|paaye|mile)\b|आय|इनकम|आमदनी|आमदानी|कमाई|कमाए|कमाये|अर्जित|मिले|पिछले महीने|வருமானம்|சம்பாதி|தொகை|சம்பளம்|கிடைத்த|கடந்த மாதம்", text,
     ):
         return True
     return all(token[0].isdigit() or token in _SMALL or token in _SCALES or token in _HUNDRED
@@ -102,6 +136,8 @@ def _parse(tokens: list[str]) -> int | None:
 def amount_in_rupees(text: str) -> int | None:
     text = tamil_number_text(normalize(text))
     text = re.sub(r"(?:\brs\.|रु\.)\s*", "rupees ", text)
+    if measured := counted_period(text):
+        _, text = measured
     # Hindi "do" means two; the English auxiliary in "I do tailoring" is not an amount.
     text = re.sub(r"\b(i|we|they|you) do\b", r"\1", text)
     if re.search(r"\b(?:saadhe|sadhe|sawa|sava|paune|paun|few|several)\b|साढ़े|सवा|पौने|சுமார்|தோராய|தெரியவில்லை", text):

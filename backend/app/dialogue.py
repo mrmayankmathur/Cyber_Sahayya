@@ -5,8 +5,8 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.field_values import (
-    AMOUNT, ANNUAL, CORRECTION, correction_parts, field_value,
-    frequency, from_proposal, named_field, period, requested_edit,
+    AMOUNT, ANNUAL, CORRECTION, FAMILY, OWN_INCOME, correction_parts, field_value,
+    frequency, from_proposal, named_field, period, personal_rate, requested_edit,
 )
 from app.indian_numbers import amount_in_rupees, normalize
 from app.registry import Workflow
@@ -31,7 +31,9 @@ _EXPLAIN = {"explain", "explain please", "what does that mean", "samjhao", "samj
 _PAUSE = {"pause", "stop for now", "wait", "ruko", "ruk jao", "thahro", "रुको", "रुक जाओ", "இடைவேளை", "நிறுத்துங்கள்", "காத்திருங்கள்"}
 _RESUME = {"resume", "continue", "go on", "jaari rakho", "jari rakho", "aage badho", "जारी रखो", "आगे बढ़ो", "தொடருங்கள்", "தொடரவும்"}
 _REVIEW = {"review", "review please", "review karo", "show review", "show progress", "review my application",
-           "show summary", "summary", "summary sunao", "meri progress", "mera form dikhao", "सारांश", "समीक्षा", "रिव्यू", "பரிசீலனை", "சுருக்கம்", "சுருக்கம் காட்டுங்கள்"}
+           "show summary", "summary", "summary sunao", "saaransh", "saransh", "saaransh sunao", "saransh sunao",
+           "saaransh bolo", "saransh bolo", "meri progress", "mera form dikhao", "सारांश", "सारांश सुनाओ",
+           "सारांश सुनाइए", "मेरा सारांश सुनाइए", "समीक्षा", "रिव्यू", "பரிசீலனை", "சுருக்கம்", "சுருக்கம் காட்டுங்கள்"}
 _APPROVE = {"approve", "i approve", "i approve the draft", "approve this draft", "approve my application",
             "main approve karti hoon", "main approve karta hoon", "main manzoori deti hoon", "manzoor hai",
             "मंजूर है", "मैं मंजूरी देती हूँ", "स्वीकृत करता हूँ", "अनुमोदित करता हूँ", "मंज़ूर है", "मैं मंज़ूरी देती हूँ", "ஒப்புக்கொள்கிறேன்", "ஒப்புதல் அளிக்கிறேன்", "இந்த விண்ணப்பத்தை ஏற்கிறேன்"}
@@ -157,6 +159,12 @@ def display_value(value: Any, locale: str | None) -> str:
         for pos in range(len(digits) - 3, 0, -2):
             groups.insert(0, digits[max(0, pos - 2):pos])
         return "₹" + ",".join([*groups, end])
+    if match := re.fullmatch(r"(last )?(\d+) (days|weeks|months|years)", str(value)):
+        relative, count, unit = match.groups()
+        hi, ta = {"days": ("दिन", "நாட்கள்"), "weeks": ("हफ़्ते", "வாரங்கள்"),
+                  "months": ("महीने", "மாதங்கள்"), "years": ("साल", "ஆண்டுகள்")}[unit]
+        return localized(locale, f"{'पिछले ' if relative else ''}{count} {hi}", str(value),
+                         f"{'கடந்த ' if relative else ''}{count} {ta}")
     translations = {
         "income_certificate": ("आय प्रमाण पत्र", "income certificate", "வருமானச் சான்றிதழ்"),
         "delhi.north.burari": ("बुराड़ी, उत्तरी दिल्ली", "Burari, North Delhi", "புராரி, வடக்கு டெல்லி"),
@@ -165,6 +173,9 @@ def display_value(value: Any, locale: str | None) -> str:
         "last week": ("पिछला हफ़्ता", "last week", "கடந்த வாரம்"),
         "last year": ("पिछला साल", "last year", "கடந்த ஆண்டு"),
         "this year": ("यह साल", "this year", "இந்த ஆண்டு"),
+        "self": ("आवेदक स्वयं", "the applicant", "விண்ணப்பதாரர்"),
+        "one day": ("एक दिन", "one day", "ஒரு நாள்"), "one week": ("एक हफ़्ता", "one week", "ஒரு வாரம்"),
+        "one month": ("एक महीना", "one month", "ஒரு மாதம்"), "one year": ("एक साल", "one year", "ஒரு ஆண்டு"),
         "monthly": ("हर महीने", "monthly", "மாதந்தோறும்"), "weekly": ("हर हफ़्ते", "weekly", "வாரந்தோறும்"),
         "daily": ("हर दिन", "daily", "தினமும்"), "yearly": ("हर साल", "yearly", "ஆண்டுதோறும்"),
         "one-time": ("सिर्फ़ एक बार", "once", "ஒரே ஒரு முறை"), "irregular": ("अनियमित", "irregular", "எப்போதாவது"),
@@ -274,17 +285,22 @@ def _values(workflow, fields, context, original, proposal):
     old, replacement = correction_parts(original)
     named = named_field(normalized)
     target = named or _replacement_target(old, fields) or current
+    span = period(replacement)
+    cadence = frequency(replacement)
+    own = re.search(OWN_INCOME, normalized) is not None
+    household = re.search(FAMILY, normalized) is not None
+    if current in {"income_period", "income_frequency"} and AMOUNT in fields and not named:
+        if re.search(CORRECTION, normalized) and field_value(AMOUNT, replacement) is not None:
+            target = AMOUNT
+    # A generic "income is 2 lakh" can answer the pending household question.
+    # An explicitly personal income entry always belongs to its own period.
+    if current == ANNUAL and named == AMOUNT and not own and not old:
+        target = ANNUAL
     if target is None:
         return {}, None
-    short_period = period(original) in {"last month", "this month", "last week"} or frequency(original) in {
-        "monthly", "weekly", "daily",
-    }
-    if short_period and (target == ANNUAL or (current == ANNUAL and not re.search(CORRECTION, normalized))):
-        # A household's monthly amount still cannot answer the question about its annual total.
-        return {}, None
-    if current == ANNUAL and not re.search(CORRECTION, normalized) and re.search(
-        r"\b(?:my own income|i earned|my salary|meri salary|meri khud ki)\b|मेरी खुद की", normalized,
-    ):
+    short_period = span in {"one month", "one week", "one day", "last month", "this month", "last week"}
+    if (target == ANNUAL and (own or short_period or cadence in {"monthly", "weekly", "daily"})
+            or target == AMOUNT and household):
         return {}, None
     # "Proof nahi hai" reports a document status; its negation is part of the answer.
     answer = original if target == "document_availability" else replacement
@@ -294,23 +310,50 @@ def _values(workflow, fields, context, original, proposal):
         old_span = field_value(target, old)
         if isinstance(old_span, str) and len(re.findall(re.escape(old_span), previous, re.I)) == 1:
             value = re.sub(re.escape(old_span), lambda _: value, previous, count=1, flags=re.I)
-    if value is None and target == current and proposal is not None:
+    direct = value is not None
+    if not direct and target == current and proposal is not None:
         value = from_proposal(proposal, current, answer)
     if value is None:
         return {}, target
     values = {target: value}
     if target == AMOUNT:
-        if reported_period := period(original):
-            values["income_period"] = reported_period
-        if reported_frequency := frequency(original):
-            values["income_frequency"] = reported_frequency
-        if source := field_value("occupation", original):
+        if own:
+            values["income_owner"] = "self"
+        if source := field_value("occupation", replacement):
             values["occupation"] = source
-    patch = {field: _new_record(workflow, field, val) for field, val in values.items()
-             if fields.get(field, {}).get("value") != val}
-    if not patch and target in fields and not fields[target]["confirmed"]:
-        return {target: fields[target]}, target
+        # A bare four-digit rupee amount is not a calendar year.
+        if span and not span.isdigit():
+            values["income_period"] = span
+        if own and not cadence:
+            cadence = personal_rate(normalize(replacement), span)
+    if target in {AMOUNT, "income_period", "income_frequency"} and cadence:
+        values["income_frequency"] = cadence
+        span_for_rate = {"monthly": "one month", "yearly": "one year", "weekly": "one week", "daily": "one day"}
+        if cadence in span_for_rate and "income_period" not in values and (target == AMOUNT or "income_period" not in fields):
+            values["income_period"] = span_for_rate[cadence]
+    patch = {field: _new_record(workflow, field, val, confirmed=direct) for field, val in values.items()}
     return patch, target
+
+
+def _after_answer(workflow, fields, patch, target, locale):
+    """Acknowledge a stated answer and ask for missing information in the same turn."""
+    updated = fields | patch
+    if not patch[target]["confirmed"]:
+        return _result("field_proposed", patch, _question(workflow, updated, locale, target), locale)
+    next_field = None
+    if target in {AMOUNT, "income_period", "income_frequency"} and AMOUNT in updated:
+        next_field = next((key for key in ("income_period", "income_frequency")
+                           if not updated.get(key, {}).get("confirmed")), None)
+    ctx = _question(workflow, updated, locale, next_field)
+    if target in {AMOUNT, ANNUAL, "applicant_name"}:
+        value = display_value(patch[target]["value"], locale)
+        if target == AMOUNT and "income_frequency" in patch:
+            rate = display_value(patch["income_frequency"]["value"], locale)
+            value = f"{value} {rate}"
+        ack = localized(locale, f"ठीक है, {value}।", f"Got it, {value}.", f"சரி, {value}.")
+        ctx["previous_question"] = f"{ack} {ctx['previous_question']}"
+    corrected = target in fields and fields[target]["value"] != patch[target]["value"]
+    return _result("corrected" if corrected else "field_recorded", patch, ctx, locale)
 
 
 def plan_turn(workflow: Workflow, fields: dict, context: dict, locale: str | None,
@@ -375,8 +418,8 @@ def plan_turn(workflow: Workflow, fields: dict, context: dict, locale: str | Non
             return _result("request_edit", {}, ctx, locale)
         if current == "document_availability" and not waiting:
             value = "AVAILABLE" if command in _YES else "UNAVAILABLE"
-            patch = {current: _new_record(workflow, current, value)}
-            return _result("field_proposed", patch, _question(workflow, fields | patch, locale, current), locale)
+            patch = {current: _new_record(workflow, current, value, confirmed=True)}
+            return _after_answer(workflow, fields, patch, current, locale)
         if phase == "collecting_income" and waiting in workflow.demo_fields:
             # v1 seeds asked an either/or question about the period. Read back the amount explicitly.
             return _result("clarify", {}, _question(workflow, fields, locale, waiting), locale)
@@ -408,6 +451,4 @@ def plan_turn(workflow: Workflow, fields: dict, context: dict, locale: str | Non
             ))
             return _result("clarify", {}, ctx, locale)
         return Plan({}, context, locale, "clarify", question)
-    action = "corrected" if target in fields else "field_proposed"
-    ctx = _question(workflow, fields | patch, locale, target)
-    return _result(action, patch, ctx, locale)
+    return _after_answer(workflow, fields, patch, target, locale)

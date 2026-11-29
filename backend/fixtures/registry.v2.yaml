@@ -4,7 +4,7 @@ workflows:
     jurisdiction_id: delhi.north.burari
     district: North Delhi
     subdivision: Burari
-    version: burari-income-demo.v2.1
+    version: burari-income-demo.v2.2
     source_version: delhi-revenue-form-2026-10-14+income-guideline-v1.2
     synthetic_demo: true
     sources:
@@ -95,7 +95,7 @@ workflows:
         role: supporting
         source: form
         label: {en: Income period, hi: "कमाई की अवधि", ta: "வருமானம் கிடைத்த காலம்"}
-        question: {en: "Which period did that amount cover?", hi: "यह रकम किस अवधि की थी?", ta: "இந்தத் தொகை எந்தக் காலத்திற்கானது?"}
+        question: {en: "Is that income for one month, a year, or a different period?", hi: "यह एक महीने की कमाई है, पूरे साल की, या किसी और अवधि की?", ta: "இது ஒரு மாத வருமானமா, ஓராண்டு வருமானமா, அல்லது வேறு காலத்திற்கானதா?"}
         explanation: {en: "For example, last month or the last week. This describes the amount you gave.", hi: "जैसे पिछला महीना या पिछला हफ़्ता। यह उसी रकम की अवधि है।", ta: "உதாரணமாகக் கடந்த மாதம் அல்லது கடந்த வாரம் என்று சொல்லலாம்."}
       income_frequency:
         section: "16. Income from all sources"

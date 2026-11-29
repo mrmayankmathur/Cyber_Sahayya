@@ -53,7 +53,9 @@ export default function Home(){
   const clip=config?.samples.find(c=>c.id===sampleId) ?? config?.samples.find(c=>c.locale===lang) ?? config?.samples[0];
   const canDownload=Boolean(app.approval || state?.status===4);
   const context=state?.pending_context;
-  const showYesNo=Boolean(lang && (context?.awaiting_confirmation || context?.phase==="AWAIT_REVIEW"));
+  const restoredSummary=!last && Boolean(lang) && (context?.phase==="AWAIT_REVIEW" || context?.phase==="REVIEW")
+    && config?.locales.some(l=>l.code===lang && l.tts_path?.startsWith("sarvam/"));
+  const showYesNo=Boolean(lang && context?.phase!=="REVIEW" && (context?.awaiting_confirmation || context?.phase==="AWAIT_REVIEW"));
   const reviewShown=app.review?.revision===state?.revision && (context?.phase==="REVIEW" || context?.phase==="PARTIAL_REVIEW");
   const currentReply=last?.result.revision===state?.revision && last?.result.locale===lang ? last?.result.display_text : undefined;
   const prompt=(reviewShown && app.review?.display_text) || (!lang && context?.previous_question) || currentReply
@@ -66,7 +68,8 @@ export default function Home(){
   const listen=t("Ready to listen","सुनने के लिए तैयार","கேட்கத் தயார்");
   const status=app.listening ? t("Listening","सुन रहा है","கேட்கிறது") : app.micPending ? t("Opening microphone","माइक खुल रहा है","மைக் திறக்கிறது") :
     app.busy ? t("Processing","जवाब तैयार हो रहा है","செயலாக்கம்") :
-    app.playing==="reply" ? t("Speaking","बोल रहा है","பேசுகிறது") : app.playing==="sample"?t("Playing sample","नमूना चल रहा है","மாதிரி ஒலிக்கிறது") : listen;
+    app.playing==="reply" ? t("Speaking","बोल रहा है","பேசுகிறது") : app.replyId ? t("Preparing audio","आवाज़ तैयार हो रही है","குரல் தயாராகிறது") :
+    app.playing==="sample"?t("Playing sample","नमूना चल रहा है","மாதிரி ஒலிக்கிறது") : listen;
   async function send(e:FormEvent){
     e.preventDefault(); if(!text.trim()||disable) return;
     const submitted=text; setText("");setEditMode(false);
@@ -131,17 +134,17 @@ export default function Home(){
             <strong className="hold-label">{app.listening?t("Release to send","भेजने के लिए छोड़ें","அனுப்ப விடுங்கள்"):t("Hold to speak","दबाकर बोलें","அழுத்திப் பேசுங்கள்")}</strong>
             <span className="hold-hint">{t("Up to 25 seconds per turn","एक बार में अधिकतम 25 सेकंड","ஒரு முறைக்கு 25 வினாடிகள் வரை")}</span>
           </div>
-          <div className="voice-foot"><button className="on-dark" disabled={!last?.result.audio||app.listening||app.busy}
-            onClick={()=>app.playing==="reply"?app.stopSound():last&&app.hear(last)}>
-            {app.playing==="reply"?<Square size={15}/>:<Volume2 size={16}/>}
-            {app.playing==="reply"?t("Stop playback","आवाज़ रोकें","ஒலியை நிறுத்து"):t("Replay reply","जवाब फिर सुनें","பதிலை மீண்டும் கேட்க")}</button>
+          <div className="voice-foot"><button className="on-dark" disabled={(!last?.result.audio&&!restoredSummary)||disable}
+            onClick={()=>app.replyId?app.stopSound():restoredSummary?void showReview():last&&app.hear(last)}>
+            {app.replyId?<Square size={15}/>:<Volume2 size={16}/>}
+            {app.replyId?t("Stop playback","आवाज़ रोकें","ஒலியை நிறுத்து"):restoredSummary?t("Listen to summary","सारांश सुनें","சுருக்கத்தைக் கேட்க"):t("Replay reply","जवाब फिर सुनें","பதிலை மீண்டும் கேட்க")}</button>
             <button className="on-dark" disabled={disable} onClick={()=>edit()}><Pencil size={14}/>{t("Make a correction","सुधार करें","திருத்தம் செய்ய")}</button>
           </div>
         </section>
         {app.notice && <div role="status" className="notice"><span>{app.notice.message}</span>
           {app.retry&&<button disabled={disable} onClick={()=>app.submit(app.retry!)}><RefreshCw size={14}/> {t("Retry","फिर कोशिश करें","மீண்டும் முயற்சி")}</button>}
           {!state&&<button onClick={app.restart}>{t("Reconnect","फिर जोड़ें","மீண்டும் இணை")}</button>}
-          {app.notice.playback&&last&&<button onClick={()=>app.hear(last)}><Volume2 size={14}/> {t("Replay","फिर सुनें","மீண்டும் கேட்க")}</button>}</div>}
+          {app.notice.playback&&last?.result.audio&&<button onClick={()=>app.hear(last)}><Volume2 size={14}/> {t("Replay","फिर सुनें","மீண்டும் கேட்க")}</button>}</div>}
         <section className="compose-box panel"><div className="section-heading"><span className="plain-icon"><Keyboard size={19}/></span>
           <h2>{editMode?t("Correct an answer","जवाब सुधारें","பதிலை திருத்தவும்"):t("Type your answer","लिखकर जवाब दें","பதிலைத் தட்டச்சு செய்யவும்")}</h2>
           {editMode&&<button className="cancel-edit" onClick={()=>{setEditMode(false);setText("");}}>{t("Cancel","रद्द","ரத்து")}</button>}
@@ -152,11 +155,14 @@ export default function Home(){
             t("Write a message…","अपना जवाब लिखें…","உங்கள் பதிலை எழுதுங்கள்…")}/>
           <button className="send-btn" aria-label="Send answer" disabled={disable||!text.trim()}><Send size={18}/></button></form>
         <div className="choices">
-          {showYesNo && context?.phase!=="REVIEW" ? <><button disabled={disable} onClick={()=>app.sendText(t("Yes","हाँ","ஆம்"),"choice")}><Check size={13}/>{t("Yes","हाँ","ஆம்")}</button>
+          {showYesNo ? <><button disabled={disable} onClick={()=>app.sendText(t("Yes","हाँ","ஆம்"),"choice")}><Check size={13}/>{t("Yes","हाँ","ஆம்")}</button>
           <button disabled={disable} onClick={()=>app.sendText(t("No","नहीं","இல்லை"),"choice")}><X size={13}/>{t("No","नहीं","இல்லை")}</button></>:
           context?.field==="document_availability"?[
             ["Available",t("Available","उपलब्ध है","உள்ளது")],["Unknown",t("Unknown","पता नहीं","தெரியாது")],["Unavailable",t("Unavailable","उपलब्ध नहीं","இல்லை")],
           ].map(([value,label])=><button key={value} disabled={disable} onClick={()=>app.sendText(value,"choice")}>{label}</button>):null}
+          {!showYesNo && context?.field==="income_period" && [
+            t("One month","एक महीना","ஒரு மாதம்"), t("One year","एक साल","ஒரு ஆண்டு"),
+          ].map(label=><button key={label} disabled={disable} onClick={()=>app.sendText(label,"choice")}>{label}</button>)}
           {lang&&<button disabled={disable} onClick={()=>app.sendText("explain","choice")}><CircleHelp size={13}/>{t("Explain","समझाएँ","விளக்கவும்")}</button>}
           {lang&&!fields.applicant_name&&<button disabled={disable} onClick={()=>app.sendText("use example profile","choice")}>{t("Use example profile","उदाहरण प्रोफ़ाइल","மாதிரி விவரம்")}</button>}
         </div></section>
@@ -168,14 +174,14 @@ export default function Home(){
             <span className="speaker assistant-name">Nagrik Saathi</span><p translate="no" lang={e.result.speech_meta?.speech_locale ?? e.result.locale ?? undefined}>{e.result.display_text}</p></li>)}</ol>:
             <p className="empty-msg">{t("Your words and the assistant’s replies will appear here.","आपकी बातचीत यहाँ दिखेगी।","உங்கள் உரையாடல் இங்கே தோன்றும்.")}</p>:
             Object.keys(fields).length ? <dl className="detail-list">{Object.entries(fields).map(([k,f])=><div key={k}><dt>{labels[k]?.[index]||k}</dt>
-            <dd><span>{formatValue(f,lang)}<small>{f.confirmed?t("Confirmed","पुष्टि हुई","உறுதி செய்யப்பட்டது"):t("Awaiting confirmation","पुष्टि बाकी","உறுதி நிலுவை")}</small></span>
+            <dd><span>{formatValue(f,lang)}<small>{f.confirmed?t("Recorded","दर्ज है","பதிவானது"):t("Awaiting confirmation","पुष्टि बाकी","உறுதி நிலுவை")}</small></span>
             <button aria-label={"Edit "+(labels[k]?.[0]||k)} disabled={disable} onClick={()=>edit(k)}><Pencil size={14}/></button></dd></div>)}</dl>:
             <p className="empty-msg">{t("Saved answers will appear here for correction.","सेव जवाब यहाँ सुधार सकते हैं।","சேமித்த பதில்களை இங்கே திருத்தலாம்.")}</p>}</div>
         </section>
       </div><aside className="side-col">
         <section className="panel progress-panel"><div className="card-heading"><span className="tile-icon"><FileText size={21}/></span><h2>{t("Your application","आपका आवेदन","உங்கள் விண்ணப்பம்")}</h2></div>
-          <div className="progress-label"><span>{t("Confirmed details","पुष्टि हुई जानकारी","உறுதி செய்த விவரங்கள்")}</span><b>{confirmed}<em> / {fieldTotal}</em></b></div>
-          <progress value={confirmed} max={fieldTotal} aria-label="Confirmed details"/>
+          <div className="progress-label"><span>{t("Details recorded","दर्ज जानकारी","பதிவான விவரங்கள்")}</span><b>{confirmed}<em> / {fieldTotal}</em></b></div>
+          <progress value={confirmed} max={fieldTotal} aria-label={t("Details recorded","दर्ज जानकारी","பதிவான விவரங்கள்")}/>
           <ul className="groups">{groups.map((g,i)=>{const Icon=groupIcons[i];const count=g.keys.filter(k=>fields[k]?.confirmed).length;
             const current=g.keys.includes(context?.field||"") || (!state?.locale&&i===0);
             return <li key={g.name[0]} className={count===g.keys.length?"done":current?"current":""}>
@@ -207,15 +213,16 @@ export default function Home(){
     </Dialog>}
     {sheet==="review"&&app.review&&<Dialog title={t("Review your draft","अपना ड्राफ्ट देखें","வரைவை சரிபார்க்கவும்")} close={()=>setSheet(null)}>
       <p>{app.review.complete?t("Check each value before approving the demo PDFs.","डेमो PDF की मंज़ूरी देने से पहले हर जानकारी जाँचें।","மாதிரி PDF-க்கு ஒப்புதல் அளிக்குமுன் ஒவ்வொரு விவரத்தையும் சரிபார்க்கவும்."):
-        t("You can review your progress now. Confirm the remaining details to approve.","अभी तक की जानकारी देखें। मंज़ूरी के लिए बाकी जानकारी की पुष्टि करें।","இதுவரை உள்ள விவரங்களைப் பார்க்கலாம். ஒப்புதலுக்கு நிலுவை விவரங்களை உறுதி செய்யவும்.")}</p>
+        t("You can review your progress now and add the remaining details later.","अभी तक की जानकारी देखें। बाकी जानकारी बाद में जोड़ सकते हैं।","இதுவரை உள்ள விவரங்களைப் பாருங்கள். மீதமுள்ள விவரங்களைப் பிறகு சேர்க்கலாம்.")}</p>
       <dl className="detail-list">{(app.review.payload.field_order||groups.flatMap(g=>g.keys)).map(k=>{const f=app.review!.payload.fields[k];
-        return <div key={k}><dt>{labels[k]?.[index]||k}</dt><dd><span>{f?formatValue(f,lang):"—"}<small>{f?.confirmed?t("Confirmed","पुष्टि हुई","உறுதி செய்யப்பட்டது"):t("Awaiting confirmation","पुष्टि बाकी","உறுதி நிலுவை")}{f?.origin==="example_profile"?" · "+t("Example profile","उदाहरण प्रोफ़ाइल","மாதிரி விவரம்"):""}</small></span>
+        return <div key={k}><dt>{labels[k]?.[index]||k}</dt><dd><span>{f?formatValue(f,lang):"—"}<small>{!f?t("Still needed","अभी बताना है","இன்னும் தேவை"):f.confirmed?t("Recorded","दर्ज है","பதிவானது"):t("Awaiting confirmation","पुष्टि बाकी","உறுதி நிலுவை")}{f?.origin==="example_profile"?" · "+t("Example profile","उदाहरण प्रोफ़ाइल","மாதிரி விவரம்"):""}</small></span>
           {f&&<button aria-label={"Edit "+k} disabled={disable} onClick={()=>edit(k)}><Pencil size={14}/></button>}</dd></div>})}</dl>
       {canDownload?downloads():app.review.complete?<button className="solid wide" disabled={disable} onClick={app.approve}><CheckCheck size={17}/>{t("Approve and create PDFs","मंज़ूरी दें और PDF बनाएँ","ஒப்புதல் அளித்து PDF உருவாக்கு")}</button>:
         <button className="solid wide" disabled={disable} onClick={()=>{setSheet(null);if(lang)void app.sendText("continue","choice");}}>{t("Continue application","आवेदन जारी रखें","விண்ணப்பத்தைத் தொடர்")}<ArrowRight size={16}/></button>}
       {app.notice?.playback&&<p role="status">{app.notice.message}</p>}
-      {lang&&<button className="settings-action" disabled={disable} onClick={()=>app.playing==="reply"?app.stopSound():summary?.result.audio?void app.hear(summary):void app.sendText("review","choice")}><Volume2 size={16}/>
-        {app.playing==="reply"?t("Stop playback","आवाज़ रोकें","ஒலியை நிறுத்து"):t("Listen to summary","सारांश सुनें","சுருக்கத்தைக் கேட்க")}</button>}
+      {summary && app.replyId === summary.id && !app.playing && <p role="status">{t("Preparing summary audio…","सारांश की आवाज़ तैयार हो रही है…","சுருக்கத்தின் குரல் தயாராகிறது…")}</p>}
+      {summary?.result.audio&&<button className="settings-action" disabled={disable} onClick={()=>app.replyId===summary.id?app.stopSound():void app.hear(summary)}><Volume2 size={16}/>
+        {app.replyId===summary.id?t("Stop playback","आवाज़ रोकें","ஒலியை நிறுத்து"):t("Listen to summary","सारांश सुनें","சுருக்கத்தைக் கேட்க")}</button>}
     </Dialog>}
     {sheet==="help"&&<Dialog title={t("Session help","सत्र सहायता","அமர்வு உதவி")} close={()=>setSheet(null)}>
       <p>{t("Hold the microphone while speaking, then release to send. You can type, replay the reply, or correct an earlier answer at any time.","बोलते समय माइक दबाए रखें और भेजने के लिए छोड़ें। आप लिखकर जवाब दे सकते हैं, दोबारा सुन सकते हैं या पहले का जवाब सुधार सकते हैं।","பேசும்போது மைக்கை அழுத்திப் பிடித்து, அனுப்ப விடுங்கள். தட்டச்சு செய்யலாம், பதிலை மீண்டும் கேட்கலாம் அல்லது திருத்தலாம்.")}</p>

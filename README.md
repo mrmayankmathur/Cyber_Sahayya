@@ -7,28 +7,28 @@ docker compose up --build -d --wait
 docker compose exec backend python -m pytest -q
 ```
 
-Open the mobile page, choose a language or hold the microphone and confirm the detected language. Release to send. Each recording stops at 25 seconds. The page also offers typed answers, choices and labelled synthetic examples with separate preview and send controls. The first image build downloads checksum-verified models. The running stack works without API keys. [Local mobile page](http://localhost:3000) · [Local API docs](http://127.0.0.1:8000/docs) · [Model installation and checksums](backend/whisper/README.md)
+Open the mobile page, choose a language or hold the microphone and confirm the detected language. Release to send. Each recording stops at 25 seconds. The page also offers typed answers, choices and labelled synthetic examples with separate preview and send controls. Live microphone input and spoken replies use the server’s Sarvam account. Typed answers, the labelled examples, review and PDF generation also work with empty provider settings. [Local mobile page](http://localhost:3000) · [Local API docs](http://127.0.0.1:8000/docs)
 
 Compose applies Alembic before starting the API. Each new browser session starts fresh. To load the two isolated developer fixtures, run `docker compose exec backend python -m app.seed`. To host the judge page on a server, serve the web service behind HTTPS and route the entire origin, including `/v1/`, to that service. The browser uses the same origin for the microphone, approved documents and authenticated turns. The published Compose ports bind to loopback for the host's reverse proxy.
 
 ## Speech paths
 
-The default image runs whisper.cpp and Silero on CPU and speaks with eSpeak NG. Hindi read-backs use Devanagari and say amounts in words. Six digest-checked examples use the normal turn endpoint. An uploaded microphone recording always enters the real recognizer. A failed or unclear recording offers another attempt and text entry. Replay fetches the saved turn's reply without resubmitting the answer. The session help panel exports browser, OS, paths and time from microphone release to first playback.
+The backend sends consented microphone recordings to Sarvam Saaras for transcription in the original language. Sarvam Bulbul speaks the prompts and final summary. Hindi prompts use Devanagari and pronounce amounts in words. An unavailable speech service leaves typing and choices available. Six digest-checked examples use the normal turn endpoint. An uploaded microphone recording always enters the real recognizer. A failed or unclear recording offers another attempt and text entry. Replay fetches the saved turn's reply without resubmitting the answer. The session help panel exports browser, OS, paths and time from microphone release to first playback.
 
 ### Use server-side provider keys
 
-From the repository root, run `cp -n .env.example .env`, then edit `.env`. Set either or both keys. Leaving both blank runs the local speech and proposal paths. [Environment template](.env.example)
+From the repository root, run `cp -n .env.example .env`, then edit `.env`. Set the Sarvam key for live voice and the Gemini key for model-assisted field extraction. Deterministic text input remains available with both keys blank. [Environment template](.env.example)
 
 | Variable | Used by | Key to supply |
 | --- | --- | --- |
 | `SARVAM_API_KEY` | FastAPI | Sarvam subscription key with Saaras STT and Bulbul TTS access. [Sarvam authentication](https://docs.sarvam.ai/api-reference/authentication) |
-| `GEMINI_API_KEY` | Bundled LiteLLM gateway | Google AI Studio key with access to the configured Gemini Flash model. [Gemini API keys](https://aistudio.google.com/apikey) |
+| `GEMINI_API_KEY` | Bundled LiteLLM gateway | Google AI Studio key with access to the configured Gemini model. [Gemini API keys](https://aistudio.google.com/apikey) |
 
 Run `docker compose up --build -d --wait` after saving the keys. On the first Gemini-enabled start, Compose pulls the LiteLLM gateway image. It waits for the gateway's health check before starting FastAPI. Docker passes the Sarvam key to FastAPI and the Gemini key to LiteLLM. The gateway generates its own internal authentication token and shares it with FastAPI through a private Docker volume. Visitors open the page with their own private session.
 
-Open the voice configuration and check `locales[].stt_path`, `locales[].tts_path` and `llm_path` to see the selected routes. Startup probes each configured provider with synthetic data. A successful Sarvam probe enables that locale's cloud speech path. A successful Gemini probe enables its typed field proposals. The citizen grants consent before a microphone recording goes to Sarvam. [Active speech configuration](http://localhost:3000/v1/voice-config) · [Saaras REST](https://docs.sarvam.ai/api-reference/speech-to-text/transcribe) · [Bulbul REST](https://docs.sarvam.ai/api-reference/text-to-speech/convert)
+Open the voice configuration and check `locales[].stt_path`, `locales[].tts_path` and `llm_path` to see the selected routes. Startup probes each configured provider with synthetic data. A successful Sarvam probe enables that locale's cloud speech path. A successful Gemini probe enables its typed field proposals for inputs the parser needs help interpreting. The citizen grants consent before a microphone recording goes to Sarvam. [Active speech configuration](http://localhost:3000/v1/voice-config) · [Saaras REST](https://docs.sarvam.ai/api-reference/speech-to-text/transcribe) · [Bulbul REST](https://docs.sarvam.ai/api-reference/text-to-speech/convert)
 
-For an existing LiteLLM gateway, leave `GEMINI_API_KEY` blank and set `LITELLM_BASE_URL` to its API root, `LITELLM_MODEL` to the gateway's deployment name for the configured Flash model, and `LITELLM_API_KEY` if the gateway requires authentication. [Gemini model IDs](https://aistudio.google.com/docs/models) · [LiteLLM Gemini provider](https://docs.litellm.ai/docs/providers/gemini)
+For an existing LiteLLM gateway, leave `GEMINI_API_KEY` blank and set `LITELLM_BASE_URL` to its API root, `LITELLM_MODEL` to the Gemini model ID exposed by that gateway, and `LITELLM_API_KEY` if the gateway requires authentication. [Gemini model IDs](https://aistudio.google.com/docs/models) · [LiteLLM Gemini provider](https://docs.litellm.ai/docs/providers/gemini)
 
 For language coverage, microphone trials and latency measurements on the 8 GB M1, see the [voice verification report](docs/voice-verification.md).
 
@@ -63,7 +63,7 @@ Choose Hindi, Tamil or English, confirm the service and jurisdiction, then answe
 }
 ```
 
-The reply includes `transcript`, `system_action`, a `changed_fields` patch, `revision`, `display_text`, `tts_text` and `audio`. A field read-back takes one `haan`. The annual family total has its own question. Confirming that document availability is unknown records `UNKNOWN` in the checklist. A spoken approval in the final review also requires the current `snapshot_hash` on that turn.
+The reply includes `transcript`, `system_action`, a `changed_fields` patch, `revision`, `display_text`, `tts_text` and `audio`. Explicitly stated details are recorded as the citizen speaks. “Meri income 1 lakh hai” records ₹1,00,000 and asks which period it covers. “Nahi meri income 1 lakh 20 hazaar hai mahine ki” updates it to ₹1,20,000 per month. The annual family total has its own question. The final required answer opens the current review and starts its spoken summary. Saying proof availability is unknown records `UNKNOWN` in the checklist. A spoken approval in the final review also requires the current `snapshot_hash` on that turn.
 
 `Phir bolo`, `samjhao`, `pause`, `jaari rakho`, `switch to English` and `review karo` are supported. Choosing `use example profile` explicitly fills the example's available name and address, identifies their form sections, and leaves the imported fields awaiting confirmation.
 
@@ -85,7 +85,7 @@ The versioned Burari registry maps the beneficiary's name, present address, purp
 
 Use Python 3.12, `backend/requirements-test.txt`, Chromium with Hindi fonts, and PostgreSQL 16. Set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to Chromium's executable or install Playwright's Chromium. Set `TEST_DATABASE_URL` to a database using a role with `CREATEDB`, then run `python -m pytest -q` from the repository root. The suite creates and drops its own databases. For migrations, seeding and local API startup, set `DATABASE_URL` and run from `backend/`.
 
-To repeat the mobile checks with the running keyless stack and Python Playwright, run the browser suite from the repository root. It exercises a new private session, a labelled example, a freely typed correction, review playback, approval and both PDF downloads. Use the optional report to inspect browser, OS and adapter evidence. To measure push-to-talk latency with independent recordings, follow the [browser timing procedure](docs/voice-latency.md).
+To repeat the mobile checks with the running stack and Python Playwright, run the browser suite from the repository root. It exercises a new private session, a labelled example, a freely typed correction, review playback, approval and both PDF downloads. Use the optional report to inspect browser, OS and adapter evidence. To measure push-to-talk latency with independent recordings, follow the [browser timing procedure](docs/voice-latency.md).
 
 ```sh
 python frontend/tests/browser_checks.py --url http://localhost:3000 --report /tmp/nagrik-browser.json

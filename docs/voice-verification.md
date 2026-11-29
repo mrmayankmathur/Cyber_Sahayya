@@ -1,6 +1,20 @@
 # Burari voice verification
 
-Test date 29 November 2026. The host was an Apple M1 with 8 GB RAM, macOS 27.2.1 (26B131). Browser runs used Google Chrome 158.0.8127.38. The application and speech binaries ran in Docker Desktop on Linux/arm64. CLI tests below use no browser. The citizen page uses the same-origin Next.js proxy for recognition, playback and private PDFs.
+Test date 29 November 2026. The host was an Apple M1 with 8 GB RAM, macOS 27.2.1 (26B131). Browser runs used Google Chrome 158.0.8127.38. The citizen page uses the same-origin Next.js proxy for recognition, playback and private PDFs.
+
+## Current speech and review
+
+The shipped backend uses Sarvam Saaras v4 for microphone input, Bulbul v3/Shubh for speech and Gemini 4 Hydrogen via LiteLLM for model-assisted extraction. The provider checks used real requests with synthetic data, including Hindi, Tamil and English transcriptions. The image contains no Whisper or eSpeak executable or speech model. With both keys cleared, a new microphone upload returned HTTP 503, preserved the application fields and produced no audio. Typed answers and the six explicitly selected, checksum-checked Sarvam sample recordings remained available.
+
+In Chrome, a complete Hindi session reopened on the review screen played a 34.233-second Bulbul WAV to the browser's `ended` event. A separate test simulated blocked autoplay, then played the authenticated review from one tap with one audio fetch and one review turn.
+
+Two new, independent Bulbul stimuli were uploaded to the production microphone endpoint as ordinary recordings. Auto-detected Hindi supplied “मेरी इनकम 1,00,000 है।” After language selection the assistant spoke the amount and asked its period. The second Saaras transcript was “नहीं, मेरी इनकम 1,20,000 रुपये है महीने की।” The saved amount became ₹1,20,000 monthly immediately. The citizen separately stated annual family income of ₹14,00,000. The last document answer produced the final review and a non-silent 32.697-second Hindi Bulbul WAV. Explicit approval then returned both values in the application PDF. The authenticated macOS HTTP test deleted its synthetic session. The final Docker/PostgreSQL regression run passed all 132 tests.
+
+A separate Chrome run on the production page used the same correction and a separately stated annual family income of ₹15,00,000. Its last document answer triggered one authenticated Bulbul audio request. The 487-character Hindi summary reached the browser's `ended` event at 33.295 seconds. Opening the review while it was playing preserved playback and did not add another turn.
+
+All ten mobile Chrome regression checks passed, including private PDF downloads, partial review, recording limits, replay after a playback failure and language switching. The suite separately simulated consent revocation and blocked autoplay. [Chrome results and 19 per-turn diagnostics](voice-sarvam-browser.json)
+
+The following sections document earlier builds and their adapter selections.
 
 ## Judge flow
 

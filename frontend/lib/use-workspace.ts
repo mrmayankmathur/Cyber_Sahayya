@@ -7,7 +7,7 @@ import { device, downloadBlob, type Result } from "./telemetry";
 type Entry = { id: string; input: Result["input"]; result: Turn; test: Result };
 type Submission = { id: string; kind: Result["input"]; revision: number; text?: string; audio?: Blob;
   sample?: string; releasedAt?: number; hash?: string };
-type Player = { element: HTMLAudioElement; url: string };
+type Player = { element: HTMLAudioElement; url: string; turnId?: string; needsGesture?: boolean };
 type Notice = { message: string; playback?: boolean };
 
 export function useWorkspace() {
@@ -19,6 +19,7 @@ export function useWorkspace() {
   const [listening, setListening] = useState(false);
   const [micPending, setMicPending] = useState(false);
   const [playing, setPlaying] = useState<"reply" | "sample" | null>(null);
+  const [replyId, setReplyId] = useState<string | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [retry, setRetry] = useState<Submission | null>(null);
   const [consentNeeded, setConsentNeeded] = useState(false);
@@ -32,6 +33,7 @@ export function useWorkspace() {
   const micAttempt = useRef(0);
   const pressed = useRef(false);
   const audio = useRef<Player | null>(null);
+  const mediaElement = useRef<HTMLAudioElement | null>(null);
   const sequence = useRef(0);
   const active = useRef(true);
   const input = useRef<HTMLInputElement>(null);
@@ -44,7 +46,7 @@ export function useWorkspace() {
     sequence.current++;
     const p = audio.current;
     if (p) { p.element.pause(); p.element.removeAttribute("src"); URL.revokeObjectURL(p.url); audio.current = null; }
-    setPlaying(null);
+    setPlaying(null); setReplyId(null);
   }
   function cancelMic() {
     micAttempt.current++;
@@ -86,26 +88,34 @@ export function useWorkspace() {
   function updateTest(id: string, patch: Partial<Result>) {
     setEntries(current => current.map(e => e.id === id ? {...e,test:{...e.test,...patch}} : e));
   }
-  async function play(blob: Blob, kind: "reply" | "sample", seq: number, onPlaying?: () => void, onError?: () => void) {
+  async function play(blob: Blob, kind: "reply" | "sample", seq: number, onPlaying?: () => void, onError?: () => void, turnId?: string) {
     if (seq !== sequence.current || !active.current) return;
-    const url = URL.createObjectURL(blob), element = new Audio(url);
-    audio.current = { element, url };
+    const url = URL.createObjectURL(blob), element = mediaElement.current ?? new Audio();
+    mediaElement.current = element;
+    audio.current = { element, url, turnId };
     element.onplaying = () => { if (seq === sequence.current) { setPlaying(kind); onPlaying?.(); } };
     element.onended = () => { if (seq === sequence.current) stopSound(); };
     element.onerror = () => { if (seq === sequence.current) { onError?.(); stopSound(); } };
+    element.src = url;
     await element.play();
   }
   async function hear(entry: Entry, releasedAt?: number) {
     if (!entry.result.audio) return;
-    stopSound();
+    const blocked = audio.current?.needsGesture && audio.current.turnId === entry.id ? audio.current : null;
+    if (!blocked) stopSound();
+    setNotice(null); setReplyId(entry.id);
     const seq = sequence.current;
     const problem = () => {
-      setNotice({playback:true, message: Object.keys(entry.result.changed_fields).length
+      setNotice({playback:true, message: entry.result.review
+        ? t("Your summary is ready. Use replay to hear it.", "आपका सारांश तैयार है। सुनने के लिए फिर सुनें दबाएँ।", "சுருக்கம் தயாராக உள்ளது. கேட்க மீண்டும் இயக்கவும்.")
+        : Object.keys(entry.result.changed_fields).length
         ? t("Your answer is saved. Replay the reply to hear it again.", "आपका जवाब सेव है। दोबारा सुनने के लिए रीप्ले दबाएँ।", "உங்கள் பதில் சேமிக்கப்பட்டது. மீண்டும் கேட்கவும்.")
         : t("The reply is available below. You can replay its audio.", "जवाब नीचे है। आवाज़ दोबारा सुन सकते हैं।", "பதில் கீழே உள்ளது. மீண்டும் கேட்கலாம்.")});
       updateTest(entry.id, {playback:"failed"});
     };
     try {
+      // A tap can start the already downloaded, authenticated WAV if autoplay was blocked.
+      if (blocked) { await blocked.element.play(); blocked.needsGesture = false; return; }
       const response = await call(entry.result.audio.url, secret.current);
       const path = response.headers.get("X-TTS-Path");
       if (path) updateTest(entry.id,{tts:path});
@@ -113,8 +123,14 @@ export function useWorkspace() {
       await play(file,"reply",seq,() => {
         const elapsed = releasedAt === undefined ? null : Math.round(performance.now() - releasedAt);
         updateTest(entry.id, {playback:"playing", ...(elapsed !== null ? {release_to_first_playing_ms:elapsed} : {})});
-      },problem);
-    } catch { if (seq === sequence.current) { problem(); stopSound(); } }
+      },problem,entry.id);
+    } catch (error) {
+      if (seq !== sequence.current) return;
+      problem();
+      if (error instanceof DOMException && error.name === "NotAllowedError" && audio.current?.turnId === entry.id) {
+        audio.current.needsGesture = true; setReplyId(null);
+      } else stopSound();
+    }
   }
   async function submit(s: Submission) {
     if (!lock()) return;
@@ -144,10 +160,14 @@ export function useWorkspace() {
       setApproval(prev => result.approval ?? (prev?.revision === result.revision ? prev : null));
       // Start fetching playback as soon as the transaction acknowledgement arrives.
       if (result.audio) void hear(entry,s.releasedAt);
-      else if (Object.keys(result.changed_fields).length) {
+      else if (result.review) {
+        setNotice({playback:true, message:t("Voice playback is unavailable. You can read your summary here.",
+          "अभी आवाज़ उपलब्ध नहीं है। आप अपना सारांश यहाँ पढ़ सकते हैं।", "இப்போது குரல் கிடைக்கவில்லை. உங்கள் சுருக்கத்தை இங்கே படிக்கலாம்.")});
+      } else if (Object.keys(result.changed_fields).length) {
         setNotice({message:t("Answer saved. Read-back is shown in text.", "जवाब सेव है। नीचे लिखित जवाब पढ़ें।", "பதில் சேமிக்கப்பட்டது. கீழே படிக்கவும்.")});
       }
       await refresh();
+      return result;
     } catch (e) {
       if (committed) setNotice({message:t("Your turn was saved. Refresh the draft to see its latest state.", "आपका जवाब सेव है। ड्राफ्ट दोबारा खोलें।", "பதில் சேமிக்கப்பட்டது. வரைவை மீண்டும் திறக்கவும்.")});
       else {
@@ -238,7 +258,18 @@ export function useWorkspace() {
     } catch (e) { failed(e); } finally { unlock(); }
   }
   async function openReview() {
-    if (!state || !lock()) return;
+    if (!state || busyRef.current) return;
+    if (state.locale) {
+      const entry = entries.findLast(e => e.result.review && e.result.revision === state.revision);
+      if (entry?.result.review && review?.snapshot_hash === entry.result.review.snapshot_hash &&
+          ["REVIEW","PARTIAL_REVIEW"].includes(state.pending_context.phase ?? "")) {
+        if (entry.result.audio && replyId !== entry.id) void hear(entry);
+        return entry.result.review;
+      }
+      const turn = await sendText(t("review","सारांश","சுருக்கம்"),"choice");
+      return turn?.review;
+    }
+    if (!lock()) return;
     stopSound();
     try {
       const r: Review = await (await call("/v1/review",secret.current,{method:"POST",body:JSON.stringify({expected_revision:state.revision})})).json();
@@ -271,7 +302,7 @@ export function useWorkspace() {
     } catch (e) { failed(e); } finally { unlock(); }
   }
   const results = [...entries.map(entry=>entry.test),...failedResults].sort((a,b)=>a.at.localeCompare(b.at));
-  return {state,config,entries,results,busy,listening,micPending,playing,notice,retry,consentNeeded,setConsentNeeded,
+  return {state,config,entries,results,busy,listening,micPending,playing,replyId,notice,retry,consentNeeded,setConsentNeeded,
     review,approval,ended,restart:() => reload(v=>v+1),displayLocale,index,t,input,stopSound,sendText,submit,beginMic,endMic,cancelMic,
     hear,sample,consent,openReview,approve,download,remove};
 }

@@ -78,6 +78,9 @@ export function formatValue(field: Field, locale: Locale | null) {
     income_certificate:["Income certificate","आय प्रमाण पत्र","வருமானச் சான்றிதழ்"], "delhi.north.burari":["Burari, North Delhi","बुराड़ी, उत्तर दिल्ली","புராரி, வடக்கு டெல்லி"],
     UNKNOWN:["Availability unknown","उपलब्धता पता नहीं","இருப்பது தெரியாது"], AVAILABLE:["Available","उपलब्ध","உள்ளது"],
     UNAVAILABLE:["Unavailable","उपलब्ध नहीं","இல்லை"],
+    "one month":["One month","एक महीना","ஒரு மாதம்"], "one year":["One year","एक साल","ஒரு ஆண்டு"],
+    "last month":["Last month","पिछला महीना","கடந்த மாதம்"], "last year":["Last year","पिछला साल","கடந்த ஆண்டு"],
+    monthly:["Monthly","हर महीने","மாதந்தோறும்"], yearly:["Yearly","हर साल","ஆண்டுதோறும்"], self:["Self","स्वयं","நானே"],
   };
   return names[String(field.value)]?.[index] ?? String(field.value);
 }

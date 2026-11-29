@@ -43,10 +43,9 @@ def test_controls_keep_the_pending_field_and_do_not_edit(workflow):
     resumed = plan_turn(workflow, fields, paused.context, "hi-IN", "jaari rakho")
     assert resumed.context == initial.context
     english = plan_turn(workflow, fields, resumed.context, "hi-IN", "switch to English")
-    assert english.locale == "en-IN" and "Is that correct?" in english.text
-    assert english.context["awaiting_confirmation"] == "last_month_income_inr"
-    confirmed = plan_turn(workflow, fields, english.context, english.locale, "yes")
-    assert list(confirmed.fields) == ["last_month_income_inr"]
+    assert english.locale == "en-IN" and "How often" in english.text
+    assert english.context["field"] == "income_frequency" and english.context["awaiting_confirmation"] is None
+    assert not plan_turn(workflow, fields, english.context, english.locale, "yes").fields
 
 
 @pytest.mark.parametrize("utterance, field", [
@@ -83,7 +82,7 @@ def test_correct_only_the_named_part_of_a_previous_address(workflow):
     fields = {"address": {"type": "text", "value": "House 1, Gali 4, Burari", "confirmed": True}}
     changed = plan_turn(workflow, fields, collecting("income_period"), "hi-IN", "Gali 4 nahi, Gali 5")
     assert changed.fields["address"]["value"] == "House 1, Gali 5, Burari"
-    assert changed.fields["address"]["confirmed"] is False
+    assert changed.fields["address"]["confirmed"] is True
 
 
 def test_malformed_ungrounded_and_privileged_proposals_produce_no_patch(workflow):
@@ -93,3 +92,64 @@ def test_malformed_ungrounded_and_privileged_proposals_produce_no_patch(workflow
                      {"intent": "propose_field", "field": "applicant_name", "value": "Asha", "evidence": "Asha"}):
         result = plan_turn(workflow, {}, ctx, "hi-IN", "cricket ka score batao", proposal)
         assert result.fields == {} and result.action == "clarify"
+
+
+@pytest.mark.parametrize(("first", "correction"), [
+    ("Meri income 1 lakh hai", "Nahi meri income 1 lakh 20 hazaar hai mahine ki"),
+    ("मेरी इनकम 1 लाख है।", "नहीं, मेरी इनकम एक लाख बीस हज़ार है महीने की।"),
+    ("My income is one lakh", "Actually my income is one lakh twenty thousand a month"),
+])
+def test_volunteered_income_then_spoken_rate_correction(workflow, first, correction):
+    # The citizen can give income while the assistant is asking for a different field.
+    initial = plan_turn(workflow, {}, collecting("applicant_name"), "hi-IN", first)
+    assert initial.fields["last_month_income_inr"] == {"type": "integer", "value": 100_000, "confirmed": True}
+    assert initial.fields["income_owner"]["value"] == "self"
+    assert "income_period" not in initial.fields and "income_frequency" not in initial.fields
+    assert initial.context["field"] == "income_period" and initial.context["awaiting_confirmation"] is None
+    assert "₹1,00,000" in initial.text and "साल" in initial.text and initial.text.count("?") == 1
+    repeated = plan_turn(workflow, initial.fields, initial.context, "hi-IN", "phir bolo")
+    assert not repeated.fields and repeated.text == initial.text
+    corrected = plan_turn(workflow, initial.fields, initial.context, "hi-IN", correction)
+    assert corrected.action == "corrected" and "₹1,20,000" in corrected.text
+    assert corrected.fields["last_month_income_inr"]["value"] == 120_000
+    assert corrected.fields["income_period"]["value"] == "one month"
+    assert corrected.fields["income_frequency"]["value"] == "monthly"
+    assert "annual_family_income_inr" not in corrected.fields
+    assert all(f["confirmed"] for f in corrected.fields.values())
+    assert corrected.context["field"] not in {"last_month_income_inr", "income_period", "income_frequency"}
+
+
+@pytest.mark.parametrize(("phrase", "expected"), [
+    ("One month", "one month"), ("एक महीना", "one month"), ("ஒரு மாதம்", "one month"),
+    ("One year", "one year"), ("एक साल", "one year"), ("ஒரு ஆண்டு", "one year"),
+])
+def test_named_duration_alone_does_not_assume_recurring_income(workflow, phrase, expected):
+    fields = {"last_month_income_inr": {"type": "integer", "value": 12345, "confirmed": True}}
+    reply = plan_turn(workflow, fields, collecting("income_period"), "hi-IN", phrase)
+    assert reply.fields == {"income_period": {"type": "text", "value": expected, "confirmed": True}}
+    assert reply.context["field"] == "income_frequency"
+
+
+def test_individual_annual_amount_stays_separate_from_household_total(workflow):
+    individual = plan_turn(workflow, {}, collecting("annual_family_income_inr"), "hi-IN", "Meri income saal ki 1 lakh hai")
+    assert individual.fields["last_month_income_inr"]["value"] == 100_000
+    assert "annual_family_income_inr" not in individual.fields
+    family = plan_turn(workflow, individual.fields, individual.context, "hi-IN", "पूरे परिवार की सालाना आय दो लाख रुपये है।")
+    assert family.fields == {"annual_family_income_inr": {"type": "integer", "value": 200_000, "confirmed": True}}
+
+
+@pytest.mark.parametrize("text", [
+    "Meri income 1 lakh hai pichhle teen mahine ki", "मेरी आय 1 लाख है पिछले तीन महीने की",
+    "My income for the last three months was one lakh",
+])
+def test_explicit_longer_income_period_preserves_duration_and_amount(workflow, text):
+    reply = plan_turn(workflow, {}, collecting("last_month_income_inr"), "hi-IN", text)
+    assert reply.fields["last_month_income_inr"]["value"] == 100_000
+    assert reply.fields["income_period"]["value"] == "last 3 months"
+    assert "income_frequency" not in reply.fields
+
+
+@pytest.mark.parametrize("text", ["saaransh sunao", "saaransh bolo", "सारांश सुनाओ", "मेरा सारांश सुनाइए"])
+def test_direct_spoken_request_opens_review(workflow, text):
+    reply = plan_turn(workflow, {}, collecting("income_period"), "hi-IN", text)
+    assert reply.action == "review" and not reply.fields

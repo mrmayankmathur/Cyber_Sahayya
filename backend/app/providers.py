@@ -51,20 +51,27 @@ class Recognition:
 
 
 def stt_path(locale: str | None) -> str:
-    if os.getenv("SARVAM_API_KEY") and ((locale in verified_stt) if locale else len(verified_stt) == len(LOCALES)):
+    if os.getenv("SARVAM_API_KEY") and (locale or "unknown") in verified_stt:
         return "sarvam/" + SAARAS
-    return "whisper.cpp" if local_speech.local_stt_available() else "unavailable"
+    return "unavailable"
 
 
 def tts_path(locale: str | None) -> str:
     locale = locale or "hi-IN"
     if os.getenv("SARVAM_API_KEY") and locale in verified_tts:
         return "sarvam/" + "/".join(BULBUL[locale])
-    return "espeak-ng" if local_speech.local_tts_available(locale) else "unavailable"
+    return "unavailable"
+
+
+def _gemini_id() -> str:
+    model = (os.getenv("LITELLM_MODEL") or GEMINI).removeprefix("gemini/")
+    if not re.fullmatch(r"gemini-[a-z0-9][a-z0-9.-]*", model):
+        raise ValueError("Configure a Gemini model ID for the LiteLLM gateway")
+    return model
 
 
 def llm_path() -> str:
-    return "litellm/" + GEMINI if verified_llm else "mock-proposal"
+    return "litellm/" + _gemini_id() if verified_llm else "unavailable"
 
 
 def _post(url, *, retry=False, **kwargs):
@@ -89,7 +96,7 @@ def _sarvam_recognize(wav: bytes, locale: str | None) -> Recognition:
                   data={"language_code": locale or "unknown", "model": SAARAS, "mode": "transcribe"},
                   files={"file": ("utterance.wav", wav, "audio/wav")}, timeout=25.0)
     text = reply["transcript"]
-    if not isinstance(text, str) or not text.strip():
+    if not isinstance(text, str) or not any(c.isalnum() for c in text) or re.fullmatch(r"\s*[\[(].*[\])]\s*", text):
         raise UnclearSpeech(stt_path="sarvam/" + SAARAS)
     detected = local_speech.language_candidate(text, reply.get("language_code"), reply.get("language_probability"))
     return Recognition(text.strip(), detected, "sarvam/" + SAARAS)
@@ -100,13 +107,6 @@ def transcribe(audio: bytes, content_type: str, locale: str | None) -> Recogniti
     try:
         if path.startswith("sarvam/"):
             return _sarvam_recognize(local_speech.prepare_audio(audio, content_type), locale)
-        if path == "whisper.cpp":
-            text, detected = local_speech.transcribe_local(audio, content_type, locale)
-            if not text.strip():
-                raise UnclearSpeech(stt_path=path)
-            return Recognition(text, detected, path)
-    except local_speech.UnclearTranscript:
-        raise UnclearSpeech(stt_path=path) from None
     except local_speech.NoSpeech:
         raise UnclearSpeech(stt_path="audio-validation") from None
     except (local_speech.LocalUnavailable, httpx.HTTPError, ValueError, TypeError, KeyError):
@@ -120,7 +120,8 @@ def _sarvam_speak(text, locale):
     reply = _post("https://api.sarvam.ai/text-to-speech", retry=True,
                   headers={"api-subscription-key": os.environ["SARVAM_API_KEY"]},
                   json={"text": text, "language_code": locale, "model": model, "speaker": speaker,
-                        "output_audio_codec": "wav"}, timeout=8.0)
+                        "output_audio_codec": "wav"},
+                  timeout=httpx.Timeout(8.0, read=45.0 if len(text) > 250 else 8.0))
     item = reply["audios"][0]
     encoded = item["audio"] if isinstance(item, dict) else item
     wav = base64.b64decode(encoded, validate=True)
@@ -161,22 +162,18 @@ def _bulbul_review_audio(text: str, locale: str) -> bytes:
 
 def synthesize(text: str, locale: str | None) -> str | None:
     locale = locale or "hi-IN"
-    path = tts_path(locale)
+    if tts_path(locale) == "unavailable":
+        return None
     try:
-        if path.startswith("sarvam/"):
-            wav = _bulbul_review_audio(text, locale)
-        elif path == "espeak-ng":
-            wav = local_speech.synthesize_local(text, locale)
-        else:
-            return None
+        wav = _bulbul_review_audio(text, locale)
         return base64.b64encode(wav).decode("ascii")
-    except (local_speech.LocalUnavailable, httpx.HTTPError, ValueError, TypeError, KeyError, IndexError,
+    except (httpx.HTTPError, ValueError, TypeError, KeyError, IndexError,
             binascii.Error, wave.Error, EOFError):
         return None
 
 
 def _gateway_proposal(text, context, locale):
-    model = os.getenv("LITELLM_MODEL") or GEMINI
+    model = _gemini_id()
     base = os.environ["LITELLM_BASE_URL"].rstrip("/")
     key = os.getenv("LITELLM_API_KEY")
     key_file = os.getenv("NAGRIK_GATEWAY_KEY_FILE")
@@ -201,23 +198,33 @@ def _gateway_proposal(text, context, locale):
                    timeout=6.0)
     if not isinstance(result, dict):
         raise TypeError("Expected the gateway response to be a JSON object")
-    return result.get("model", ""), json.loads(result["choices"][0]["message"]["content"])
+    reported = result.get("model")
+    if reported not in (model, "gemini/" + model):
+        raise ValueError("Gateway returned a different model")
+    return reported, json.loads(result["choices"][0]["message"]["content"])
 
 
 def propose(text: str, context: dict, locale: str | None) -> object | None:
-    if verified_llm:
-        try:
-            _, parsed = _gateway_proposal(text, context, locale)
-            return parsed
-        except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError):
-            return None
-    # A keyless example of a grounded model proposal. The normal confirmation rules still apply.
-    if context.get("field") == "applicant_name":
-        match = re.fullmatch(r"please (?:write|enter) (.+?) on (?:the|my) form[.!]?", text, re.IGNORECASE)
-        if match:
-            value = match.group(1)
-            return {"intent": "propose_field", "field": "applicant_name", "value": value, "evidence": value}
+    if not verified_llm:
+        return None
+    try:
+        _, parsed = _gateway_proposal(text, context, locale)
+        return parsed
+    except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError):
+        pass
     return None
+
+
+def _check_saaras(sample_id: str, hint: str | None) -> None:
+    sample = next(s for s in local_speech.samples() if s["id"] == sample_id)
+    try:
+        result = _sarvam_recognize(local_speech.sample_bytes(sample_id), hint)
+        expected = amount_in_rupees(sample["transcript"])
+        if result.locale == sample["locale"] and (result.text == sample["transcript"] or
+                expected is not None and amount_in_rupees(result.text) == expected):
+            verified_stt.add(hint or "unknown")
+    except (httpx.HTTPError, ValueError, KeyError, TypeError, UnclearSpeech):
+        pass
 
 
 def verify_configured_models() -> dict:
@@ -227,17 +234,9 @@ def verify_configured_models() -> dict:
     verified_tts.clear()
     verified_llm = False
     if os.getenv("SARVAM_API_KEY"):
+        _check_saaras("hi-income", None)
         for locale in LOCALES:
-            clip = next((s for s in local_speech.samples() if s["locale"] == locale), None)
-            if clip:
-                try:
-                    result = _sarvam_recognize(local_speech.sample_bytes(clip["id"]), None)
-                    expected = amount_in_rupees(clip["transcript"])
-                    if result.locale == locale and (result.text == clip["transcript"] or
-                            expected is not None and amount_in_rupees(result.text) == expected):
-                        verified_stt.add(locale)
-                except (httpx.HTTPError, ValueError, KeyError, TypeError, UnclearSpeech):
-                    pass
+            _check_saaras(locale[:2] + "-income", locale)
             try:
                 _sarvam_speak({"hi-IN": "परीक्षण के लिए नमस्ते।", "ta-IN": "வணக்கம்.", "en-IN": "Hello."}[locale], locale)
                 verified_tts.add(locale)
@@ -246,24 +245,24 @@ def verify_configured_models() -> dict:
     if os.getenv("LITELLM_BASE_URL"):
         try:
             utterance = "Please write Asha on the form"
-            reported, value = _gateway_proposal(utterance, {"field": "applicant_name"}, "en-IN")
+            _, value = _gateway_proposal(utterance, {"field": "applicant_name"}, "en-IN")
             evidence = value.get("evidence") if isinstance(value, dict) else None
-            verified_llm = (isinstance(reported, str) and reported.split("/")[-1] == GEMINI
-                            and isinstance(value, dict) and value.get("intent") == "propose_field"
+            verified_llm = (isinstance(value, dict) and value.get("intent") == "propose_field"
                             and value.get("field") == "applicant_name" and value.get("value") == "Asha"
                             and isinstance(evidence, str) and "Asha" in evidence and evidence in utterance)
             if not verified_llm:
                 logging.getLogger(__name__).warning("Gemini startup probe returned an unexpected model or field proposal.")
         except (httpx.HTTPError, ValueError, TypeError, KeyError, IndexError) as exc:
             reason = f"HTTP {exc.response.status_code}" if isinstance(exc, httpx.HTTPStatusError) else type(exc).__name__
-            logging.getLogger(__name__).warning("Gemini startup probe failed (%s). Using local proposals.", reason)
-    return {"saaras": sorted(verified_stt), "bulbul": sorted(verified_tts), "gemini": verified_llm}
+            logging.getLogger(__name__).warning("Gemini startup probe failed (%s). Field proposals are unavailable.", reason)
+    return {"saaras": sorted(verified_stt.intersection(LOCALES)), "automatic_saaras": "unknown" in verified_stt,
+            "bulbul": sorted(verified_tts), "gemini": verified_llm}
 
 
 def voice_config() -> dict:
     locales = [{"code": loc, "label": label, "stt_path": stt_path(loc), "tts_path": tts_path(loc)}
                for loc, label in LOCALES.items()]
-    return {"external_audio": any(loc["stt_path"].startswith("sarvam/") for loc in locales),
+    return {"external_audio": stt_path(None) != "unavailable" or any(loc["stt_path"] != "unavailable" for loc in locales),
             "stt_path": stt_path(None), "tts_path": tts_path(None), "llm_path": llm_path(),
             "locales": locales, "samples": [
                 {**s, "url": "/v1/voice-samples/" + s["id"]} for s in local_speech.samples()

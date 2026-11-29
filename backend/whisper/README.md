@@ -1,6 +1,6 @@
-# Offline speech
+# Archived local speech trials
 
-The backend image builds the CPU tools and downloads two checksum-verified public models during the first build. Recognition, voice activity detection and synthesis then run locally. No downloads take place on a citizen's phone. Compose reuses the layers on subsequent starts.
+These measurements describe an earlier CPU-only prototype. Its image built the tools and downloaded the two models listed below. The current backend uses Sarvam for recognition and synthesis and excludes this directory from its Docker build. [Current voice setup](../../README.md#speech-paths)
 
 | Component | Pinned artifact | SHA-256 |
 | --- | --- | --- |

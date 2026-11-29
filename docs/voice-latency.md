@@ -6,6 +6,8 @@ Each attempt creates a fresh private session, pins its language, opens the speci
 
 ## Keyless run
 
+This benchmark used the earlier local speech build. The current deployment uses Sarvam for microphone input and spoken replies. [Current voice setup](../README.md#speech-paths)
+
 Runs used macOS 27.2.1 on an 8 GB Apple M1 with Google Chrome 158.0.8127.38 headless, the production Next.js page at port 3000, and the CPU-only ARM64 Docker backend. Every successful playback used whisper.cpp small-q5_1 and eSpeak NG, with the actual synthesizer confirmed from the audio response header. Raw timings, transcripts, field values, OS, browser and paths are recorded per attempt in [the result file](voice-latency-results.jsonl).
 
 | Actual path | Recordings / sessions | Target | Estimated end of voicing → first playing, median (range) | Release → first playing, median (range) | Within target from estimated end of voicing |

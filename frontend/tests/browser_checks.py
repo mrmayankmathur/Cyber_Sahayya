@@ -1,4 +1,4 @@
-"""Exercise the running keyless service through its mobile UI (Playwright + pypdf)."""
+"""Exercise the running mobile UI with Playwright and inspect both downloaded PDFs."""
 
 import argparse
 import json
@@ -12,6 +12,7 @@ from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
 from pypdf import PdfReader
+from summary_playback import check_summary_playback
 
 
 def language_recovery_check(browser, url):
@@ -63,12 +64,11 @@ def language_recovery_check(browser, url):
 
 
 def permission_checks(browser, url, real_config):
-    """Advertise a mixed routing matrix without exposing any recording to an external service."""
+    """Check permission ordering with a simulated Sarvam configuration and a denied device."""
     ctx = browser.new_context(viewport={"width": 390, "height": 844})
     page = ctx.new_page()
     cfg = {**real_config, "external_audio": True, "stt_path": "sarvam/test"}
-    cfg["locales"] = [{**loc, "stt_path": "sarvam/test" if loc["code"] == "hi-IN" else "whisper.cpp"}
-                      for loc in cfg["locales"]]
+    cfg["locales"] = [{**loc, "stt_path": "sarvam/test"} for loc in cfg["locales"]]
     page.route("**/v1/voice-config", lambda route: route.fulfill(json=cfg))
     # Model the deterministic browser-denial path; count permission requests to verify ordering.
     page.add_init_script("""window.captureAttempts=0;
@@ -98,8 +98,7 @@ def permission_checks(browser, url, real_config):
     button("Session help").click()
     with page.expect_response(lambda r: r.url.endswith("/voice-consent")):
         button("Turn off").click()
-    # Unconfirmed English still uses automatic recognition. In this matrix the
-    # automatic route is external while the pinned English route is local.
+    # Automatic recognition and subsequently selected languages both require consent.
     button("Try sample audio").click()
     page.get_by_label("Choose a sample").select_option("en-income")
     with page.expect_response(lambda r: r.url.endswith("/v1/voice-turns")) as guess:
@@ -110,11 +109,17 @@ def permission_checks(browser, url, real_config):
     assert page.evaluate("window.captureAttempts") == 1
     with page.expect_response(lambda r: r.url.endswith("/voice-consent")):
         button("Use text").click()
-    button("English").click()
-    expect(page.get_by_role("button", name="Yes", exact=True)).to_be_visible()
-    mic.click()  # Local pinned path works independently of the global cloud flag.
-    expect(page.get_by_text("Microphone access is off.", exact=False)).to_be_visible()
-    assert page.evaluate("window.captureAttempts") == 2
+    with page.expect_response(lambda r: r.url.endswith("/v1/voice-turns")) as selection:
+        button("English").click()
+    pinned = selection.value.json()
+    assert pinned["locale"] == "en-IN"
+    assert pinned["changed_fields"]["last_month_income_inr"]["value"] == 15_000
+    expect(page.get_by_role("heading", name=pinned["display_text"], exact=True)).to_be_visible()
+    mic.click()
+    expect(page.get_by_role("dialog")).to_contain_text("Sarvam will receive your recording")
+    assert page.evaluate("window.captureAttempts") == 1
+    with page.expect_response(lambda r: r.url.endswith("/voice-consent")):
+        button("Use text").click()
     button("Session help").click()
     button("Delete this session").click()
     button("Delete session").click()
@@ -173,18 +178,22 @@ def main(url, report_path):
             return watch_turn(button("Send answer").click)
 
         cfg = page.request.get(url + "/v1/voice-config").json()
-        assert cfg["samples"] and not cfg["external_audio"], cfg
+        assert cfg["samples"]
+        for item in [cfg, *cfg["locales"]]:
+            for key in ("stt_path", "tts_path"):
+                assert item[key] == "unavailable" or item[key].startswith("sarvam/"), (key, item[key])
+        assert cfg["llm_path"] == "unavailable" or cfg["llm_path"].startswith("litellm/gemini-")
         evidence.update(stt=cfg["stt_path"], tts=cfg["tts_path"])
         expect(button("Review draft")).to_be_enabled()
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         watch_turn(button("English").click)
         button("Review draft").click()
         expect(page.get_by_role("dialog")).to_be_visible()
-        expect(page.get_by_text("Awaiting confirmation", exact=True).first).to_be_visible()
+        expect(page.get_by_text("Still needed", exact=True).first).to_be_visible()
         assert not button("Approve and create PDFs").count()
         button("Continue application").click()
-        for answer in ("yes", "yes", "My name is Asha Udaharan", "yes", "For a scholarship", "yes",
-                       "House 7 Lane 2 Burari Delhi", "yes", "Myself", "yes", "Tailoring", "yes"):
+        for answer in ("yes", "yes", "My name is Asha Udaharan", "For a scholarship",
+                       "House 7 Lane 2 Burari Delhi", "Myself", "Tailoring"):
             say(answer)
         button("Try sample audio").click()
         page.get_by_label("Choose a sample").select_option("en-income")
@@ -195,7 +204,7 @@ def main(url, report_path):
         assert len(turns) == count
         example = watch_turn(button("Use sample answer").click)
         assert example["changed_fields"]["last_month_income_inr"]["value"] == 15_000
-        assert example["speech_meta"]["stt_path"] != "whisper.cpp"
+        assert example["speech_meta"]["stt_path"] == "sample-replay"
         assert page.evaluate("window.lastUpload")["digest"] == next(c["sha256"] for c in cfg["samples"] if c["id"]=="en-income")
         evidence["checks"].append("Labelled sample preview makes zero turn requests; explicit use sends WAV.")
 
@@ -213,18 +222,22 @@ def main(url, report_path):
         button("Make a correction").click()
         corrected = say("Not 18700, it was 16400", correct=True)
         assert corrected["changed_fields"]["last_month_income_inr"]["value"] == 16_400
-        for answer in ("yes", "yes", "every month", "yes", "242000", "yes", "unknown", "yes"):
+        for answer in ("every month", "242000"):
             say(answer)
+        summary = say("unknown")
+        assert summary["system_action"] == "review" and summary["review"]["complete"]
+        if summary["audio"]:
+            expect(page.get_by_text("Speaking", exact=True).first).to_be_visible(timeout=60000)
         button("Review draft").click()
         dlg = page.get_by_role("dialog")
         expect(dlg.get_by_text("₹16,400", exact=False).first).to_be_visible()
         expect(dlg.get_by_text("₹2,42,000", exact=False).first).to_be_visible()
         if cfg["tts_path"] != "unavailable":
-            # The same authenticated summary audio can be replayed after a playback failure.
-            page.route("**/v1/voice-turns/*/audio", lambda route: route.abort(), times=1)
-            summary = watch_turn(button("Listen to summary").click)
-            assert summary["system_action"] == "review" and "16,400" in summary["display_text"]
-            expect(dlg.get_by_text(re.compile("replay its audio"))).to_be_visible()
+            # Resume the same authenticated review without another turn or field write.
+            assert "16,400" in summary["display_text"] and "2,42,000" in summary["display_text"]
+            stop = dlg.get_by_role("button", name="Stop playback", exact=True)
+            if stop.count():
+                stop.click()
             count = len(turns)
             with page.expect_response(lambda r: r.url.endswith("/audio") and r.ok):
                 button("Listen to summary").click()
@@ -252,6 +265,9 @@ def main(url, report_path):
         if cfg["stt_path"] != "unavailable":
             before = page.locator("progress").get_attribute("value")
             mic = button("Hold to speak")
+            mic.click()
+            with page.expect_response(lambda r: r.url.endswith("/voice-consent") and r.ok):
+                button("Allow for this session").click()
             mic.scroll_into_view_if_needed()
             bounds = mic.bounding_box()
             page.mouse.move(bounds["x"] + bounds["width"] / 2, bounds["y"] + bounds["height"] / 2)
@@ -267,7 +283,7 @@ def main(url, report_path):
             assert 24.0 <= duration <= 25.0, duration
             assert page.locator("progress").get_attribute("value") == before
             evidence["checks"].append(f"Browser recorder ended virtual-mic capture at {duration:.3f}s; 16kHz mono WAV; silence 422; draft unaffected.")
-            # Model server keys being added while this tab still caches local routing.
+            # Model consent being revoked on the server while a tab is still open.
             cloud = {**cfg, "external_audio": True, "stt_path": "sarvam/test"}
             cloud["locales"] = [{**loc, "stt_path": "sarvam/test"} for loc in cfg["locales"]]
             page.route("**/v1/voice-config", lambda route: route.fulfill(json=cloud))
@@ -290,7 +306,7 @@ def main(url, report_path):
             with page.expect_response(lambda r: r.url.endswith("/v1/voice-turns")):
                 button("Retry").click()
             assert page.evaluate("window.lastUpload") == upload
-            evidence["checks"].append("Simulated local-to-cloud cutover requested consent and only resent the original recording and turn ID on explicit retry.")
+            evidence["checks"].append("Simulated consent expiry required permission and an explicit retry of the original recording and turn ID.")
         button("Session help").click()
         button("Voice test results").click()
         with page.expect_download() as download:
@@ -308,7 +324,9 @@ def main(url, report_path):
         language_recovery_check(browser, url)
         evidence["checks"].append("Resumed an English detection, selected Hindi in one text turn, then switched the same partly completed draft to Tamil.")
         permission_checks(browser, url, cfg)
-        evidence["checks"].append("Simulated mixed provider routing: consent before mic access, reject/allow/revoke, permission-denied fallback, pinned local path.")
+        evidence["checks"].append("Simulated Sarvam routing required prior consent for automatic and selected languages, including after revocation.")
+        check_summary_playback(browser, url)
+        evidence["checks"].append("Simulated blocked autoplay recovered on tap and kept the current saved review.")
         if report_path:
             Path(report_path).write_text(json.dumps(evidence, ensure_ascii=False, indent=2))
         print(json.dumps({k: v for k, v in evidence.items() if k != "turns"}, ensure_ascii=False, indent=2), flush=True)

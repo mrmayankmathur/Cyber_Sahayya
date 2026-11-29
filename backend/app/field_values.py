@@ -5,16 +5,18 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from app.indian_numbers import amount_in_rupees, is_money_answer, normalize
+from app.indian_numbers import amount_in_rupees, counted_period, is_money_answer, normalize
 
 
 AMOUNT = "last_month_income_inr"
 ANNUAL = "annual_family_income_inr"
 
-ANNUAL_TERMS = r"\b(?:annual|annually|saalana|salana|salaana|yearly|per year|for the (?:full )?year|saal bhar|saal ki)\b|सालाना|वार्षिक|साल भर की|ஆண்டு|வருட|வருஷ"
-AMOUNT_TERMS = r"\b(?:amount|rakam|kamaye|kamaaye|kamaya|kamai|earned|earnings|maasik|masik|monthly income|last month|pichh?le? mahine)\b|कमाए|कमाये|रकम|कमाई|पिछले महीने|சம்பாதி|வருமானம்|தொகை|கடந்த மாதம்"
+ANNUAL_TERMS = r"\b(?:annual|annually|saalana|salana|salaana|yearly|per year|a year|for the (?:full )?year|saal bhar|saal ki)\b|सालाना|वार्षिक|साल (?:भर की|की)|ஆண்டு|வருட|வருஷ"
+AMOUNT_TERMS = r"\b(?:income|salary|amount|rakam|kamaye|kamaaye|kamaya|kamai|aay|earn|earned|earnings|maasik|masik|last month|pichh?le? mahine)\b|इनकम|आमदनी|आमदानी|आय|कमाए|कमाये|रकम|कमाई|पिछले महीने|சம்பாதி|வருமானம்|தொகை|கடந்த மாதம்"
+FAMILY = r"\b(?:family|household|parivaar|parivar|ghar ki)\b|परिवार|घर की|குடும்ப"
+OWN_INCOME = r"\b(?:my (?:(?:own|monthly|weekly|annual) )?(?:income|salary|earnings)|i earn(?:ed)?|meri (?:khud ki |apni )?(?:income|salary|kamai|aay))\b|मेरी (?:खुद की |अपनी )?(?:इनकम|कमाई|आमदनी|आमदानी|आय|सैलरी)|मैंने.{0,55}(?:कमाए|कमाये|कमाया)|(?:எனது|என்|என்னுடைய) வருமானம்"
 CORRECTION = r"(?:\b(?:correct|change|update|correction|actually|instead|badlo|badal|sudhar|sudhaaro|sudharo|galat|nahi|nahin)\b|नहीं|गलत|बदलो|सुधार|இல்லை|அல்ல|திருத்து|மாற்று)"
-_NEGATED = re.compile(r"(?:\b(?:nahi|nahin|nhi)\b|नहीं|नही|இல்லை|அல்ல)\s*[,;।]?\s*")
+_NEGATED = re.compile(r"(?:\b(?:nahi|nahin|nhi)\b|नहीं|नही|இல்லை|அல்ல)\s*[,;।]?\s*", re.IGNORECASE)
 _NOISE = re.compile(
     r"\b(?:joke|jokes|weather|score|cricket|football|recipe|pizza|poem|song|movie|temperature|"
     r"mausam|mazak|chutkula|suno|batao|sunao|hello|ignore|instructions?|password|token|"
@@ -55,6 +57,8 @@ def _choice(text: str, patterns: dict[str, str]) -> str | None:
 
 def period(text: str) -> str | None:
     text = normalize(text)
+    if measured := counted_period(text):
+        return measured[0]
     value = _choice(text, {
         "last month": r"last month|previous month|pichh?le? mahine|pichhle maheene|पिछले महीने|पिछला महीना|पिछले माह|கடந்த மாதம்|சென்ற மாதம்",
         "this month": r"this month|is mahine|इस महीने|இந்த மாதம்",
@@ -64,25 +68,43 @@ def period(text: str) -> str | None:
     })
     if value:
         return value
+    duration = _choice(text, {
+        "one month": r"\b(?:monthly|per month|a month|one month|for the month|mahine ki|mahine ka|maheene ki|maheene ka|mahina|maasik|masik)\b|^month$|एक महीना|एक माह|महीने (?:की|का)|प्रति माह|मासिक|ஒரு மாதம்|மாதத்திற்கு|மாதாந்திர",
+        "one year": r"\b(?:annually|annual|yearly|per year|a year|one year|saalana|salana|saal ki|saal ka|saal bhar|ek saal)\b|^year$|एक साल|एक वर्ष|साल (?:की|का|भर)|सालाना|वार्षिक|ஒரு ஆண்டு|ஒரு வருடம்|வருடத்திற்கு|ஆண்டிற்கு|ஆண்டுக்கு",
+        "one week": r"\b(?:weekly|per week|a week|one week|hafte ki|hafte ka)\b|^week$|एक हफ़्ता|हफ़्ते की|हफ्ते की|साप्ताहिक|ஒரு வாரம்|வாரத்திற்கு",
+        "one day": r"\b(?:daily|per day|a day|one day|din ki|din ka)\b|^day$|एक दिन|दिन की|दैनिक|ஒரு நாள்|தினசரி",
+    })
     reference = re.fullmatch(
         r"(?:for |during |fy |fy-)?(?:\d{4}(?:[-/–]\d{2,4})?|"
         r"(?:january|february|march|april|may|june|july|august|september|october|november|december)"
         r"(?: \d{4})?|\d+ (?:months?|weeks?|days?|mahine|महीने))", text.strip(" .।"),
     )
-    return reference.group() if reference else None
+    return reference.group() if reference else duration
 
 
 def frequency(text: str) -> str | None:
     if re.search(r"not every|not monthly|har mahine nah[iy]|हर महीने नहीं|மாதந்தோறும் இல்லை", normalize(text)):
         return None
     return _choice(normalize(text), {
-        "monthly": r"\b(?:monthly|every month|once a month|har mahine|har maheene|maasik)\b|हर महीने|मासिक|ஒவ்வொரு மாதமும்|மாதந்தோறும்|மாதம் ஒரு முறை",
+        "monthly": r"\b(?:monthly|every month|per month|once a month|har mahine|har maheene|maasik|masik)\b|हर महीने|प्रति माह|मासिक|மாதத்திற்கு|ஒவ்வொரு மாதமும்|மாதந்தோறும்|மாதம் ஒரு முறை",
         "weekly": r"\b(?:weekly|every week|once a week|har hafte)\b|हर हफ्ते|साप्ताहिक|வாரந்தோறும்|ஒவ்வொரு வாரமும்",
         "daily": r"\b(?:daily|every day|har din|roz)\b|हर दिन|रोज़|रोज|தினமும்|நாள்தோறும்",
-        "yearly": r"\b(?:yearly|annually|every year|once a year|har saal)\b|हर साल|सालाना|ஆண்டுதோறும்|வருடந்தோறும்",
+        "yearly": r"\b(?:yearly|annually|every year|per year|once a year|har saal|saalana|salana)\b|हर साल|सालाना|ஆண்டுதோறும்|வருடந்தோறும்",
         "one-time": r"\b(?:one[- ]time|just once|once only|only once|sirf ek baar|ek hi baar|ek baar)\b|^once$|एक ही बार|सिर्फ एक बार|ஒரே ஒரு முறை|ஒரு முறை மட்டும்",
         "irregular": r"\b(?:irregular(?:ly)?|kabhi kabhi|kabhi-kabhi|not regular|varies|no fixed frequency)\b|कभी कभी|कभी-कभी|अनियमित|எப்போதாவது|அவ்வப்போது",
     })
+
+
+def personal_rate(text: str, span: str | None) -> str | None:
+    """Distinguish 'my income is a lakh a month' from earnings for one particular month."""
+    if span not in {"one month", "one year"}:
+        return None
+    if re.search(r"\b(?:for|over|during|in) (?:a|one) (?:month|year)\b|"
+                 r"\b(?:ek|1) (?:mahin|maheen|saal)|(?:एक|1) (?:महीने|साल)", text):
+        return None
+    if re.search(r"\b(?:a (?:month|year)|(?:mahine|maheene|saal) (?:ki|ka))\b|(?:महीने|साल) (?:की|का)", text):
+        return "monthly" if span == "one month" else "yearly"
+    return None
 
 
 def availability(text: str) -> str | None:
@@ -185,7 +207,9 @@ def correction_parts(text: str) -> tuple[str, str]:
 
 
 def named_field(text: str) -> str | None:
-    if re.search(ANNUAL_TERMS, text) and re.search(r"\b(?:family|household|parivaar|parivar|ghar)\b|परिवार|घर|குடும்ப", text):
+    if re.search(_LABELS["document_availability"], text):
+        return "document_availability"
+    if re.search(ANNUAL_TERMS, text) and re.search(FAMILY, text):
         return ANNUAL
     if re.search(AMOUNT_TERMS, text) and amount_in_rupees(correction_parts(text)[1]) is not None:
         return AMOUNT

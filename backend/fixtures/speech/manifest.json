@@ -4,41 +4,47 @@
     "locale": "hi-IN",
     "label": "पिछले महीने की कमाई",
     "transcript": "पिछले महीने मैंने पंद्रह हज़ार रुपये कमाए।",
-    "sha256": "3fd94fd80cea07b76aec6ee3a549804fe3cd65c2baf7020f9555321d1cedcf2e"
+    "sha256": "12d8fd8bad742b08e3350bedb038f01b71b6c84c50a92e22badd98515d6b398b",
+    "synthesized_by": "sarvam/bulbul:v3/shubh"
   },
   {
     "id": "hi-correction",
     "locale": "hi-IN",
     "label": "रकम सुधारें",
     "transcript": "पंद्रह हज़ार नहीं, बारह हज़ार रुपये थे।",
-    "sha256": "6bab55af98780c347427bfd01ad553df8f5c1606d0d130b36ddfb5b41180d280"
+    "sha256": "fafc2639827e299e80980ec377d990f39ca94aa6af2c90ce40215fd8e4189df3",
+    "synthesized_by": "sarvam/bulbul:v3/shubh"
   },
   {
     "id": "en-income",
     "locale": "en-IN",
     "label": "Last month's earnings",
     "transcript": "Last month I earned fifteen thousand rupees.",
-    "sha256": "f67989108828eec22e0ba5edf1ba3f503ce4be1daf6a14c6a66e352f792e380f"
+    "sha256": "d64dba61b226ab60df1c66b1de318c891d7e43199d718fbbdd98a1dd7d478f3d",
+    "synthesized_by": "sarvam/bulbul:v3/shubh"
   },
   {
     "id": "en-correction",
     "locale": "en-IN",
     "label": "Correct the amount",
     "transcript": "Not fifteen thousand, twelve thousand rupees.",
-    "sha256": "28c9afbd4d33cf109c5ad21520ceabacbf05265b64c7374ffa7cfdf7c1c05e61"
+    "sha256": "24b0c6de257e0d88752e937a468a3f7b907a1c23f0abb6ac1ad37b46e8b877e0",
+    "synthesized_by": "sarvam/bulbul:v3/shubh"
   },
   {
     "id": "ta-income",
     "locale": "ta-IN",
     "label": "கடந்த மாத வருமானம்",
     "transcript": "கடந்த மாதம் பதினெட்டு ஆயிரம் ரூபாய் சம்பாதித்தேன்.",
-    "sha256": "772c5bda586c1f32725dbe1eda0496f08a3ccad801238561dd56ec7ea51e89e4"
+    "sha256": "e6a08db342d5368d31a24467623207f8e3cb5dab1aea0fe7a8e3321dbb67a35d",
+    "synthesized_by": "sarvam/bulbul:v3/shubh"
   },
   {
     "id": "ta-correction",
     "locale": "ta-IN",
     "label": "தொகையைத் திருத்து",
     "transcript": "பதினெட்டு ஆயிரம் இல்லை, பதினேழு ஆயிரம் ரூபாய்.",
-    "sha256": "2aed502b729d687806a00a246059a6d7660a8cd2a3fb65dd5e930a22439184a3"
+    "sha256": "5ae0e835629dbfe29c355d21f3a6d9e271857859f29e4f9ccb4a2772093ef393",
+    "synthesized_by": "sarvam/bulbul:v3/shubh"
   }
 ]

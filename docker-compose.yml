@@ -22,7 +22,6 @@ services:
       context: ./backend
       dockerfile: Dockerfile.litellm
     volumes:
-      - ./backend/litellm.yaml:/app/nagrik.yaml:ro
       - gateway_auth:/run/nagrik-gateway
     environment:
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
@@ -33,7 +32,8 @@ services:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:4000/health/liveliness', timeout=3)"]
       interval: 5s
       timeout: 4s
-      start_period: 30s
+      # On an 8 GB M1 the first gateway process can spend several minutes loading its libraries.
+      start_period: 5m
       retries: 12
 
   db:

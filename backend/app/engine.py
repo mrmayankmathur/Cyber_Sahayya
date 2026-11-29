@@ -2,6 +2,7 @@
 
 import base64
 import binascii
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
@@ -213,6 +214,17 @@ def _recognize(turn, locale, key, digest, observed):
 def _interpret(workflow, fields, context, locale, text, recording, detected):
     if not locale:
         plan, speech_locale = language_turn(workflow, fields, context, text, recording=recording, detected=detected)
+        # Keep volunteered income through the initial language question. Discard a
+        # tentative transcription when the citizen rejects that detected language.
+        opening = context.get("opening_income_statement")
+        if plan.locale and opening and context.get("detected_locale") in (None, plan.locale):
+            income = plan_turn(workflow, fields, plan.context, plan.locale, opening)
+            if "last_month_income_inr" in income.fields:
+                plan = income
+        elif not plan.locale and (plan.action == "confirm_language" or (not recording and not context.get("detected_locale"))):
+            income = plan_turn(workflow, fields, {}, speech_locale, text)
+            if "last_month_income_inr" in income.fields:
+                plan = replace(plan, context={**plan.context, "opening_income_statement": text})
         return plan, speech_locale, "deterministic"
     plan = plan_turn(workflow, fields, context, locale, text)
     path = "deterministic"
@@ -272,7 +284,10 @@ def voice_turn(secret: str, turn: IncomingTurn) -> dict:
             if not turn.body.snapshot_hash:
                 raise StaleRevision("Supply the hash of the final review to approve it")
             extra["approval"] = _approve(db, row, turn.body.expected_revision, turn.body.snapshot_hash)
-        elif action == "review":
+        elif action == "review" or (plan.context.get("phase") == "AWAIT_REVIEW"
+                                    and (changed or context.get("phase") != "AWAIT_REVIEW")):
+            # The final answer and its spoken summary refer to the same committed revision.
+            action = "review"
             snap = prepare_review(db, row.session_id, row.revision)
             review = review_result(snap.revision, snap.snapshot_hash, snap.payload)
             reply = review["display_text"]

@@ -77,13 +77,12 @@ def test_single_yes_no_confirmation():
 
 def test_tamil_full_text_flow_and_correction(workflow):
     context, fields, locale = {}, {}, None
-    for utterance in ("Tamil", "ஆம்", "ஆம்", "என் பெயர் கமலா தேவி", "ஆம்",
-                      "மகளின் கல்வி உதவித்தொகைக்காக", "ஆம்", "என் முகவரி எண் 7, புராரி தெரு", "ஆம்",
-                      "என்னுடைய வருமானம்", "ஆம்", "தையல்", "ஆம்",
+    for utterance in ("Tamil", "ஆம்", "ஆம்", "என் பெயர் கமலா தேவி",
+                      "மகளின் கல்வி உதவித்தொகைக்காக", "என் முகவரி எண் 7, புராரி தெரு",
+                      "என்னுடைய வருமானம்", "தையல்",
                       "கடந்த மாதம் பதினெட்டு ஆயிரம் ரூபாய் சம்பாதித்தேன்",
                       "பதினெட்டு ஆயிரம் இல்லை, பதினேழு ஆயிரத்து ஐந்நூறு ரூபாய்",
-                      "ஆம்", "ஆம்", "மாதந்தோறும்", "ஆம்", "ஒரு லட்சத்து இருபதாயிரம் ரூபாய்",
-                      "ஆம்", "தெரியவில்லை", "ஆம்"):
+                      "மாதந்தோறும்", "ஒரு லட்சத்து இருபதாயிரம் ரூபாய்", "தெரியவில்லை"):
         plan = plan_turn(workflow, fields, context, locale, utterance)
         assert plan.locale == "ta-IN"
         assert re.search(r"[\u0b80-\u0bff]", plan.text)
@@ -105,13 +104,13 @@ def test_tamil_full_text_flow_and_correction(workflow):
     assert "ஒப்புதல்" in review_summary(review)
 
 
-def test_native_hindi_name_remains_exact_after_confirmation(workflow):
+def test_clear_hindi_name_is_spoken_and_recorded_on_the_same_turn(workflow):
     context = {"phase": "COLLECT", "field": "applicant_name", "previous_question": "आपका नाम क्या है?"}
     plan = plan_turn(workflow, {}, context, "hi-IN", "मेरा नाम कमला देवी है।")
     assert plan.fields["applicant_name"]["value"] == "कमला देवी"
+    assert plan.fields["applicant_name"]["confirmed"]
     assert "कमला देवी" in tts_text(plan.text, plan.locale)
-    yes = plan_turn(workflow, plan.fields, plan.context, "hi-IN", "हाँ।")
-    assert yes.fields["applicant_name"]["confirmed"]
+    assert plan.context["field"] != "applicant_name" and "क्या यह सही है" not in plan.text
 
 
 def test_incomplete_spoken_amount_repeats_the_pending_field(workflow):

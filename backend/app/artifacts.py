@@ -107,7 +107,7 @@ def _details(workflow: Workflow, fields: dict, lang: str, reference_line: str) -
             field = fields[name]
             value = field["value"]
             if spec.type == "integer" or name in {
-                "service", "jurisdiction", "document_availability", "income_period", "income_frequency",
+                "service", "jurisdiction", "document_availability", "income_owner", "income_period", "income_frequency",
             }:
                 value = display_value(value, locale)
             origin = ""

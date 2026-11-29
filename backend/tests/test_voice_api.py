@@ -84,36 +84,36 @@ def test_voice_flow_correction_review_approval_and_deletion(client, pg_engine):
     from pypdf import PdfReader
 
     citizen, other = Citizen(client), Citizen(client)
-    for answer in ("Hindi", "haan", "haan", "Mera naam Asha Udaharan hai", "haan",
-                   "Beti ki scholarship ke liye", "haan", "Gali 5, Burari, Delhi", "haan",
-                   "Meri khud ki kamai", "haan", "Silai", "haan"):
+    for answer in ("Hindi", "haan", "haan", "Mera naam Asha Udaharan hai",
+                   "Beti ki scholarship ke liye", "Gali 5, Burari, Delhi",
+                   "Meri khud ki kamai", "Silai"):
         citizen.say(answer)
 
     citizen.say("Pichhle mahine pandrah hazaar kamaye")
     fields = citizen.state()["fields"]
     assert fields["last_month_income_inr"]["value"] == 15_000
-    assert not fields["last_month_income_inr"]["confirmed"]
+    assert fields["last_month_income_inr"]["confirmed"]
     assert "annual_family_income_inr" not in fields
 
     correction = citizen.request("Pandrah nahi, baarah hazaar the")
     first_correction = citizen.post(correction)
     assert first_correction.is_success, first_correction.text
     citizen.revision = first_correction.json()["revision"]
-    citizen.say("haan")
     fields = citizen.state()["fields"]
     assert fields["last_month_income_inr"]["value"] == 12_000
     assert fields["last_month_income_inr"]["confirmed"] is True
-    assert fields["income_period"]["confirmed"] is False
-    citizen.say("haan")
-    # A replay after the read-back must neither reapply the correction nor rewind the question.
+    assert fields["income_period"]["confirmed"] is True
+    # A replay must neither reapply the correction nor rewind the question.
     before_replay = citizen.state()
     replay = citizen.post({**correction, "text": "  Pandrah   nahi, baarah hazaar the  "})
     assert replay.is_success and replay.json() == first_correction.json(), replay.text
     assert citizen.state() == before_replay
 
-    for answer in ("har mahine", "haan", "ek lakh bees hazaar", "haan", "pata nahi", "haan"):
-        citizen.say(answer)
-    reviewed = citizen.review()
+    citizen.say("har mahine")
+    citizen.say("ek lakh bees hazaar")
+    final = citizen.say("pata nahi")
+    assert final["system_action"] == "review" and "बारह हज़ार" in final["tts_text"]
+    reviewed = final["review"]
     assert reviewed["complete"] is True and not reviewed["missing_fields"]
     fields = reviewed["payload"]["fields"]
     assert fields["last_month_income_inr"]["value"] == 12_000
@@ -158,7 +158,6 @@ def test_voice_flow_correction_review_approval_and_deletion(client, pg_engine):
     assert citizen.approve(reviewed).status_code == 409
     for kind in ("filled_application", "demo_slip"):
         assert citizen.download(kind).status_code in (404, 409)
-    citizen.say("haan")
     updated = citizen.review()
     assert updated["revision"] > reviewed["revision"] and updated["snapshot_hash"] != reviewed["snapshot_hash"]
     final_turn = citizen.post({**citizen.request("Main approve karti hoon"),
@@ -181,6 +180,52 @@ def test_voice_flow_correction_review_approval_and_deletion(client, pg_engine):
     with pg_engine.connect() as conn:
         assert conn.scalar(select(func.count()).select_from(DraftArtifact).where(
             DraftArtifact.approval_id.in_(approvals))) == 0
+
+
+def test_volunteered_amount_then_monthly_correction(client):
+    citizen = Citizen(client)
+    citizen.say("Hindi")
+    initial = citizen.say("Meri income 1 lakh hai")
+    assert initial["changed_fields"]["last_month_income_inr"]["value"] == 100_000
+    assert "1,00,000" in initial["display_text"] and "एक लाख" in initial["tts_text"]
+    assert citizen.state()["pending_context"]["field"] == "income_period"
+
+    correction = citizen.request("Nahi meri income 1 lakh 20 hazaar hai mahine ki")
+    reply = citizen.post(correction)
+    assert reply.is_success, reply.text
+    result = reply.json()
+    citizen.revision = result["revision"]
+    assert result["system_action"] == "corrected"
+    assert "1,20,000" in result["display_text"]
+    fields = citizen.state()["fields"]
+    amount = fields["last_month_income_inr"]
+    assert (amount["value"], amount["type"], amount["confirmed"]) == (120_000, "integer", True)
+    assert fields["income_period"]["value"] == "one month"
+    assert fields["income_frequency"]["value"] == "monthly"
+    assert "annual_family_income_inr" not in fields
+    assert citizen.state()["pending_context"]["awaiting_confirmation"] != "last_month_income_inr"
+    assert citizen.post(correction).json() == result
+    review_fields = citizen.review()["payload"]["fields"]
+    assert {key: v["value"] for key, v in review_fields.items()} == {key: v["value"] for key, v in fields.items()}
+
+
+@pytest.mark.parametrize("choice, expected", [("हाँ", 100_000), ("English", None)])
+def test_opening_recording_keeps_income_only_after_accepting_its_language(client, monkeypatch, choice, expected):
+    from app.providers import Recognition
+
+    citizen = Citizen(client)
+    monkeypatch.setattr("app.providers.transcribe",
+                        lambda *args: Recognition("मेरी इनकम एक लाख है।", "hi-IN", "sarvam/test"))
+    first = client.post("/v1/voice-turns", headers=citizen.headers,
+                        data={"turn_id": str(uuid4()), "expected_revision": 0},
+                        files={"audio": ("speech.wav", b"synthetic opening", "audio/wav")})
+    assert first.is_success and first.json()["system_action"] == "confirm_language"
+    assert not citizen.state()["fields"]
+    citizen.say(choice)
+    state = citizen.state()
+    assert state["fields"].get("last_month_income_inr", {}).get("value") == expected
+    if expected:
+        assert state["pending_context"]["field"] == "income_period"
 
 
 def test_partial_review_and_unrelated_input_preserve_fields(client, pg_engine, monkeypatch):

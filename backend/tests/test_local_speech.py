@@ -1,14 +1,11 @@
 import io
-import json
 import random
 import shutil
-import subprocess
 import wave
-from pathlib import Path
 
 import pytest
 
-from app import local_speech as speech
+from app import local_speech as speech, providers
 
 
 def pcm_wav(samples):
@@ -23,6 +20,7 @@ def test_synthetic_audio_requires_explicit_id_and_matching_content():
     entries = speech.samples()
     assert {entry["locale"] for entry in entries} == {"hi-IN", "ta-IN", "en-IN"}
     for entry in entries:
+        assert entry["synthesized_by"] == "sarvam/bulbul:v3/shubh"
         data = speech.sample_bytes(entry["id"])
         assert speech.transcribe_sample(entry["id"], data) == (entry["transcript"], entry["locale"])
         with pytest.raises(ValueError):
@@ -40,54 +38,60 @@ def test_empty_quiet_and_overlong_recordings():
 
 
 def test_noise_rejected_by_bundled_voice_activity_detector():
-    if not shutil.which("vad-speech-segments") or not speech._model(speech.VAD_MODEL).is_file():
-        pytest.skip("requires the offline Docker speech image")
     noise = random.Random(17).randbytes(16000 * 2 * 2)
     with pytest.raises(speech.NoSpeech):
         speech.prepare_audio(pcm_wav(noise), "audio/wav")
 
 
-@pytest.mark.parametrize("locale,utterance", [
-    ("hi-IN", "साढ़े छह हज़ार रुपये।"),
-    ("en-IN", "Six thousand five hundred rupees."),
-    ("ta-IN", "ஆறாயிரத்து ஐந்நூறு ரூபாய்."),
-])
-def test_local_dynamic_reply_is_a_playable_wave(locale, utterance):
-    if not speech.local_tts_available(locale):
-        pytest.skip("requires eSpeak NG")
-    with wave.open(io.BytesIO(speech.synthesize_local(utterance, locale))) as audio:
-        assert audio.getnframes() > audio.getframerate() // 4
-        assert any(audio.readframes(audio.getnframes()))
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="22.05 kHz samples require the production audio decoder")
+@pytest.mark.parametrize("sample_id", ["hi-income", "ta-income", "en-income"])
+def test_activity_detector_accepts_speech_in_each_offered_language(sample_id):
+    wav = speech.prepare_audio(speech.sample_bytes(sample_id), "audio/wav")
+    with wave.open(io.BytesIO(wav)) as audio:
+        assert audio.getframerate() == 16000 and audio.getnframes() > 0
 
 
-@pytest.mark.parametrize("hint,reported,score,transcript,candidate", [
-    (None, "en", 0.36, "Hindi", None),
-    (None, "en", 0.93, "मेरी आय पंद्रह हज़ार है", None),
-    (None, "ta", 0.61, "எனது வருமானம்", "ta-IN"),
-    ("hi-IN", "hi", None, "मेरी salary दस हज़ार है", "hi-IN"),
-])
-def test_whisper_language_evidence_uses_a_single_original_language_decode(
-        monkeypatch, tmp_path, hint, reported, score, transcript, candidate):
-    model = tmp_path / speech.STT_MODEL
-    model.touch()
-    monkeypatch.setattr(speech, "_model", lambda _: model)
-    monkeypatch.setattr(speech.shutil, "which", lambda executable: executable)
-    monkeypatch.setattr(speech, "prepare_audio", lambda *_: pcm_wav(bytes(32000)))
-    invocations = []
+def test_missing_credentials_offer_text_and_labelled_examples_without_speech_or_model(monkeypatch):
+    monkeypatch.delenv("SARVAM_API_KEY", raising=False)
+    monkeypatch.delenv("LITELLM_BASE_URL", raising=False)
+    monkeypatch.setattr(providers, "_post", lambda *_args, **_kwargs: pytest.fail("Unexpected external call"))
+    assert providers.verify_configured_models() == {
+        "saaras": [], "automatic_saaras": False, "bulbul": [], "gemini": False,
+    }
+    config = providers.voice_config()
+    assert config["external_audio"] is False
+    assert config["stt_path"] == config["tts_path"] == config["llm_path"] == "unavailable"
+    for item in config["locales"]:
+        assert item["stt_path"] == item["tts_path"] == "unavailable"
+    with pytest.raises(providers.SpeechUnavailable):
+        providers.transcribe(b"unknown recording", "audio/wav", "hi-IN")
+    assert providers.synthesize("परीक्षण", "hi-IN") is None
+    assert providers.propose("please enter Asha on the form", {"field": "applicant_name"}, "en-IN") is None
 
-    def run(args, **kwargs):
-        invocations.append(args)
-        data = {"result": {"language": reported}, "params": {"translate": False},
-                "model": {"multilingual": True}, "transcription": [{"text": transcript}]}
-        Path(args[args.index("-of") + 1]).with_suffix(".json").write_text(json.dumps(data))
-        diagnostic = f"whisper_full_with_state: auto-detected language: {reported} (p = {score})\n"
-        return subprocess.CompletedProcess(args, 0, stderr=diagnostic.encode() if score is not None else None)
 
-    monkeypatch.setattr(speech.subprocess, "run", run)
-    assert speech.transcribe_local(b"microphone", "audio/wav", hint) == (transcript, candidate)
-    [invocation] = invocations
-    assert invocation[invocation.index("-l") + 1] == (hint.split("-")[0] if hint else "auto")
-    assert "-tr" not in invocation and "--translate" not in invocation
+def test_verified_automatic_and_pinned_saaras_routes_are_independent(monkeypatch):
+    monkeypatch.setenv("SARVAM_API_KEY", "fixture-only")
+    monkeypatch.setattr(providers, "verified_stt", {"unknown", "hi-IN"})
+    monkeypatch.setattr(providers, "verified_tts", {"hi-IN"})
+    assert providers.stt_path(None) == providers.stt_path("hi-IN") == "sarvam/saaras:v4"
+    assert providers.stt_path("ta-IN") == providers.tts_path("ta-IN") == "unavailable"
+    assert providers.tts_path("hi-IN") == "sarvam/bulbul:v3/shubh"
+
+
+def test_gateway_abstains_if_the_model_response_changes(monkeypatch):
+    monkeypatch.setattr(providers, "verified_llm", True)
+    monkeypatch.setenv("LITELLM_BASE_URL", "https://gateway.example/v1")
+    monkeypatch.setattr(providers, "_post", lambda *args, **kwargs: {
+        "model": "different-model", "choices": [{"message": {"content": "{\"value\":\"Asha\"}"}}],
+    })
+    assert providers.propose("Please enter Asha on the form", {"field": "applicant_name"}, "en-IN") is None
+
+
+def test_gateway_rejects_non_gemini_configuration_before_any_request(monkeypatch):
+    monkeypatch.setenv("LITELLM_MODEL", "different-provider/different-model")
+    monkeypatch.setattr(providers, "_post", lambda *_args, **_kwargs: pytest.fail("Unexpected provider call"))
+    with pytest.raises(ValueError, match="Gemini model ID"):
+        providers._gateway_proposal("Synthetic utterance", {}, "en-IN")
 
 
 @pytest.mark.parametrize("hint,reported,probability,text,candidate", [
@@ -98,8 +102,6 @@ def test_whisper_language_evidence_uses_a_single_original_language_decode(
 ])
 def test_saaras_submits_one_transcription_and_preserves_source_words(
         monkeypatch, hint, reported, probability, text, candidate):
-    from app import providers
-
     calls = []
     monkeypatch.setenv("SARVAM_API_KEY", "fixture-only")
     monkeypatch.setattr(providers, "stt_path", lambda _: "sarvam/" + providers.SAARAS)
