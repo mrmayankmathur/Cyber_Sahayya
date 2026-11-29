@@ -1,0 +1,156 @@
+"""Transaction-scoped operations for one citizen and one application."""
+
+import hashlib
+import secrets
+from datetime import UTC, datetime, timedelta
+from typing import Annotated, Literal
+from uuid import UUID
+
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr
+from sqlalchemy import delete, func, select
+from sqlalchemy.orm import Session
+
+from app.models import ApplicationStatus, DemoSession, VoiceTurn
+from app.registry import load_workflow
+
+
+SESSION_TTL = timedelta(hours=24)
+SERVICE_ID = "income_certificate"
+JURISDICTION_ID = "delhi.north.burari"
+
+
+class StorageInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class TextField(StorageInput):
+    type: Literal["text"]
+    value: StrictStr
+    confirmed: StrictBool
+
+
+class IntegerField(StorageInput):
+    type: Literal["integer"]
+    value: StrictInt
+    confirmed: StrictBool
+
+
+FieldValue = Annotated[TextField | IntegerField, Field(discriminator="type")]
+
+
+class PendingContext(StorageInput):
+    phase: str
+    previous_question: str | None
+    awaiting_confirmation: str | None
+
+
+class Consent(StorageInput):
+    purpose: str = Field(min_length=1)
+    choice: StrictBool
+    version: str = Field(min_length=1)
+    timestamp: AwareDatetime
+
+
+class TurnUpdate(StorageInput):
+    expected_revision: int = Field(ge=0)
+    # A bootstrap turn can precede language selection. Omission preserves a pinned locale.
+    locale: str | None = Field(default=None, min_length=1)
+    fields: dict[str, FieldValue] = Field(default_factory=dict)
+    pending_context: PendingContext
+    consents: dict[str, Consent] = Field(default_factory=dict)
+    reply_text: str
+
+
+class TurnOutcome(StorageInput):
+    reply_text: str
+    locale: str | None
+    revision: int = Field(ge=0)
+
+
+class StaleRevision(ValueError):
+    """The caller needs the current draft before applying this operation."""
+
+
+def hash_secret(secret: str) -> bytes:
+    return hashlib.sha256(secret.encode("utf-8")).digest()
+
+
+def create_session(db: Session) -> tuple[DemoSession, str]:
+    workflow = load_workflow(SERVICE_ID, JURISDICTION_ID)
+    secret = secrets.token_urlsafe(32)
+    session = DemoSession(
+        token_hash=hash_secret(secret),
+        service_id=workflow.service_id,
+        jurisdiction_id=workflow.jurisdiction_id,
+        config_hash=workflow.config_hash,
+        pending_context={"phase": "select_locale", "previous_question": None, "awaiting_confirmation": None},
+        expires_at=datetime.now(UTC) + SESSION_TTL,
+    )
+    db.add(session)
+    db.flush()
+    return session, secret
+
+
+def lock_session(db: Session, session_id: UUID) -> DemoSession:
+    # Re-read even if another operation loaded the row into the identity map earlier.
+    session = db.scalar(
+        select(DemoSession).where(DemoSession.session_id == session_id)
+        .with_for_update().execution_options(populate_existing=True)
+    )
+    if session is None or session.expires_at <= datetime.now(UTC):
+        raise LookupError("Session is missing or expired")
+    return session
+
+
+def record_turn(
+    db: Session, session_id: UUID, turn_id: UUID, request_payload: bytes, update: TurnUpdate,
+) -> dict:
+    """Apply a field patch and save its replayable reply in the same transaction."""
+    session = lock_session(db, session_id)
+    digest = hashlib.sha256(request_payload).hexdigest()
+    previous = db.get(VoiceTurn, (session_id, turn_id))
+    if previous:
+        if previous.payload_hash != digest:
+            raise ValueError("Turn ID already used for different input")
+        return previous.response_json
+    if session.revision != update.expected_revision:
+        raise StaleRevision("The draft changed before this turn")
+
+    workflow = load_workflow(session.service_id, session.jurisdiction_id)
+    fields = session.fields.copy()
+    for name, field in update.fields.items():
+        if workflow.fields.get(name) != field.type:
+            raise ValueError(f"Field does not match the service registry: {name}")
+        fields[name] = field.model_dump()
+
+    locale = session.locale if update.locale is None else update.locale
+    config_hash = workflow.config_hash
+    if (fields, locale, config_hash) != (session.fields, session.locale, session.config_hash):
+        session.fields = fields
+        session.locale = locale
+        session.config_hash = config_hash
+        session.revision += 1
+        session.status = ApplicationStatus.DRAFT
+
+    session.pending_context = update.pending_context.model_dump()
+    session.consents = {
+        **session.consents,
+        **{k: v.model_dump(mode="json") for k, v in update.consents.items()},
+    }
+    # Only the reply needed for replay crosses the voice provider/storage boundary.
+    outcome = TurnOutcome(
+        reply_text=update.reply_text, locale=session.locale, revision=session.revision,
+    ).model_dump()
+    db.add(VoiceTurn(
+        session_id=session_id, turn_id=turn_id, payload_hash=digest, response_json=outcome,
+    ))
+    db.flush()
+    return outcome
+
+
+def purge_expired(db: Session) -> int:
+    result = db.execute(
+        delete(DemoSession).where(DemoSession.expires_at <= func.statement_timestamp())
+        .execution_options(synchronize_session=False)
+    )
+    return result.rowcount

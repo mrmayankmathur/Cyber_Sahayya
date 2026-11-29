@@ -1,0 +1,16 @@
+schema_version: 1
+workflows:
+  - service_id: income_certificate
+    jurisdiction_id: delhi.north.burari
+    district: North Delhi
+    subdivision: Burari
+    version: burari-income-demo.v1
+    source_version: synthetic-income-checklist.v1
+    synthetic_demo: true
+    fields:
+      applicant_name: text
+      occupation: text
+      last_month_income_inr: integer
+    checklist:
+      - id: family_income_proof
+        label: "Parivaar ki aay ke pramaan ki sthiti"

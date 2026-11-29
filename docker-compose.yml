@@ -1,0 +1,27 @@
+services:
+  db:
+    image: postgres:16
+    env_file: ./backend/fixtures/compose.local.env
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "nagrik", "-d", "nagrik"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  backend:
+    build: ./backend
+    env_file: ./backend/fixtures/compose.local.env
+    environment:
+      DATABASE_URL: &db_url postgresql+psycopg://nagrik@db/nagrik
+      TEST_DATABASE_URL: *db_url
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8000:8000"
+    command: ["sh", "-ec", "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8000"]
+
+volumes:
+  pgdata:

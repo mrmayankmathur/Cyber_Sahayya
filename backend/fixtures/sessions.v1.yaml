@@ -1,0 +1,47 @@
+# Fictional people, fixed test credentials and scripted text for local demos.
+schema_version: 1
+synthetic_demo: true
+service_id: income_certificate
+jurisdiction_id: delhi.north.burari
+sessions:
+  - scenario: judge_before_correction
+    session_id: "00000000-0000-4000-8000-000000000101"
+    test_secret: synthetic-local-judge-000000000101
+    locale: hi-IN
+    revision: 1
+    fields:
+      applicant_name: {type: text, value: "Asha Udaharan", confirmed: true}
+      occupation: {type: text, value: silai, confirmed: true}
+      last_month_income_inr: {type: integer, value: 15000, confirmed: false}
+    pending_context:
+      phase: collecting_income
+      previous_question: &judge_question "₹15,000 sirf pichhle mahine ki kamai thi, ya har mahine lagbhag itni hoti hai?"
+      awaiting_confirmation: last_month_income_inr
+    consents:
+      draft_preparation:
+        purpose: "Is temporary demo session mein income-certificate draft taiyaar karna"
+        choice: true
+        version: demo-consent.v1
+    recorded_turns:
+      - turn_id: "00000000-0000-4000-8000-000000000201"
+        user_text: "Main silai karti hoon. Pichhle mahine pandrah hazaar kamaye."
+        response_json: {reply_text: *judge_question, locale: hi-IN, revision: 1}
+    # The judge speaks this after starting the demo. It is not a recorded turn.
+    next_utterance: "Pandrah nahi, baarah hazaar the. Sirf pichhle mahine."
+  - scenario: independent_applicant
+    session_id: "00000000-0000-4000-8000-000000000102"
+    test_secret: synthetic-local-isolation-000000000102
+    locale: hi-IN
+    revision: 1
+    fields:
+      applicant_name: {type: text, value: "Dev Udaharan", confirmed: true}
+    pending_context:
+      phase: collecting_occupation
+      previous_question: "Aap kya kaam karte hain?"
+      awaiting_confirmation: null
+    consents:
+      draft_preparation:
+        purpose: "Is temporary demo session mein income-certificate draft taiyaar karna"
+        choice: true
+        version: demo-consent.v1
+    recorded_turns: []
