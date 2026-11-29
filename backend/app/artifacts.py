@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 from playwright.sync_api import Page, sync_playwright
 from pypdf import PdfReader, PdfWriter
 
+from app import APP_NAME
 from app.dialogue import display_value, localized
 from app.number_words import number_words
 from app.registry import FIXTURE_DIR
@@ -117,7 +118,7 @@ def _details(payload: dict, fields: dict, reference_line: str) -> str:
     locale = payload["locale"]
     lang = locale.split("-")[0]
     title = localized(locale, "आवेदन का विवरण", "Application details", "விண்ணப்ப விவரங்கள்")
-    pieces = [f'<header><div class="brand">Nagrik Saathi</div><h1>{title}</h1>'
+    pieces = [f'<header><div class="brand">{APP_NAME}</div><h1>{title}</h1>'
               f'<p class="meta">{reference_line}</p></header>']
     sections = [
         (("routing", "form"), localized(locale, "आवेदन में दर्ज जानकारी", "Application entries", "விண்ணப்பப் பதிவுகள்")),
@@ -182,7 +183,7 @@ def _render_slip(page: Page, payload: dict, reference: str, date: str) -> bytes:
         (localized(locale, "क्षेत्र", "Jurisdiction", "பகுதி"), display_value(payload["jurisdiction_id"], locale)),
     )
     return _sheet(page,
-        f'<header><div class="brand">Nagrik Saathi</div><h1>{title}</h1></header>'
+        f'<header><div class="brand">{APP_NAME}</div><h1>{title}</h1></header>'
         f'<p class="status"><strong>{DEMO_LABEL}</strong></p>'
         + "<p>" + localized(locale, "डेमो मसौदा तैयार है। सरकारी पोर्टल पर जमा नहीं हुआ।",
                               "Demo draft ready. It has not been submitted to the government portal.",

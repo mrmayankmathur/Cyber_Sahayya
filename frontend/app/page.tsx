@@ -18,7 +18,7 @@ const editCommands: Record<string,string> = {service:"service",jurisdiction:"jur
   income_period:"income period",income_frequency:"frequency",annual_family_income_inr:"annual family income",document_availability:"document availability"};
 
 function Brand() {
-  return <div className="brand"><span className="brand-symbol" aria-hidden="true"><i/><i/><i/><i/><i/></span>Nagrik <b>Saathi</b></div>;
+  return <div className="brand"><span className="brand-symbol" aria-hidden="true"><i/><i/><i/><i/><i/></span>Cyber <b>Sahayya</b></div>;
 }
 function Dialog({title,children,close}:{title:string;children:ReactNode;close:()=>void}) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -122,7 +122,7 @@ export default function Home(){
   }
   function metrics(){
     const report={measurement:"Microphone release or automatic stop to first HTMLAudioElement playing event. Human audibility is not inferred.", results:app.results};
-    downloadBlob(new Blob([JSON.stringify(report,null,2)],{type:"application/json"}),"nagrik-voice-results.json");
+    downloadBlob(new Blob([JSON.stringify(report,null,2)],{type:"application/json"}),"cyber-sahayya-voice-results.json");
   }
   function downloads(){
     return <div className="download-list">
@@ -207,7 +207,7 @@ export default function Home(){
           <button role="tab" aria-selected={log==="details"} onClick={()=>setLog("details")}><ListChecks size={16}/>{t("Saved details","सेव जानकारी","சேமித்த விவரம்")}</button></div>
           <div role="tabpanel">{log==="transcript" ? entries.length ? <ol className="turn-log">{[...entries].reverse().map(e=><li key={e.id}>
             <span className="speaker">{e.input==="sample"?t("Sample recording","नमूना रिकॉर्डिंग","மாதிரி பதிவு"):t("You","आप","நீங்கள்")}</span><p translate="no">{e.result.transcript}</p>
-            <span className="speaker assistant-name">Nagrik Saathi</span><p translate="no" lang={e.result.speech_meta?.speech_locale ?? e.result.locale ?? undefined}>{e.result.display_text}</p>
+            <span className="speaker assistant-name">Cyber Sahayya</span><p translate="no" lang={e.result.speech_meta?.speech_locale ?? e.result.locale ?? undefined}>{e.result.display_text}</p>
             {e.result.knowledge && <RuleSources answer={e.result.knowledge} t={t}/>}</li>)}</ol>:
             <p className="empty-msg">{t("Your words and the assistant’s replies will appear here.","आपकी बातचीत यहाँ दिखेगी।","உங்கள் உரையாடல் இங்கே தோன்றும்.")}</p>:
             Object.keys(fields).length ? <dl className="detail-list">{Object.entries(fields).map(([k,f])=><div key={k}><dt>{labels[k]?.[index]||k}</dt>

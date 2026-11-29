@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, computed_field
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.concurrency import run_in_threadpool
 
-from app import engine, local_speech, providers
+from app import APP_NAME, engine, local_speech, providers
 from app.database import SessionLocal
 from app.dialogue import recognition_locale as stt_locale
 from app.knowledge import RuleAnswer
@@ -48,7 +48,7 @@ async def lifespan(app: FastAPI):
             await task
 
 
-app = FastAPI(title="Nagrik Saathi", lifespan=lifespan)
+app = FastAPI(title=APP_NAME, lifespan=lifespan)
 Secret = Annotated[str, Depends(session_secret)]
 
 

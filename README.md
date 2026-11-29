@@ -1,6 +1,6 @@
-# Nagrik Saathi
+# Cyber Sahayya
 
-Nagrik Saathi is a voice-first, multilingual assistant for everyday online services people often visit a cyber café for. We’re building it so people can pay college fees, file grievances, and fill out forms on their phones in their own language. A person should be able to start with “Mujhe college ki fees bharni hai” or “Meri gali mein kachra nahi utha” and get help finding the right portal and next step.
+Cyber Sahayya is a voice-first, multilingual assistant for everyday online services people often visit a cyber café for. We’re building it so people can pay college fees, file grievances, and fill out forms on their phones in their own language. A person should be able to start with “Mujhe college ki fees bharni hai” or “Meri gali mein kachra nahi utha” and get help finding the right portal and next step.
 
 ## Run the demo without keys
 
@@ -123,10 +123,10 @@ docker compose exec -T backend python -m pytest -q
 To drive the production page from a fresh Chromium profile, install the browser test runner on the host. The browser check downloads and inspects both PDFs. It also records initial-route JavaScript against the 200 KiB compressed budget.
 
 ```sh
-python3.12 -m venv /tmp/nagrik-browser-venv
-/tmp/nagrik-browser-venv/bin/python -m pip install -r backend/requirements-test.txt
-/tmp/nagrik-browser-venv/bin/python -m playwright install chromium
-/tmp/nagrik-browser-venv/bin/python frontend/tests/browser_checks.py --url http://127.0.0.1:3000 --report /tmp/nagrik-browser.json
+python3.12 -m venv /tmp/cyber-sahayya-browser-venv
+/tmp/cyber-sahayya-browser-venv/bin/python -m pip install -r backend/requirements-test.txt
+/tmp/cyber-sahayya-browser-venv/bin/python -m playwright install chromium
+/tmp/cyber-sahayya-browser-venv/bin/python frontend/tests/browser_checks.py --url http://127.0.0.1:3000 --report /tmp/cyber-sahayya-browser.json
 ```
 
 To use an installed Chrome or Chromium, set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to its executable path before running the browser check. The project also includes a [procedure for measuring microphone release and playback latency](docs/voice-latency.md).

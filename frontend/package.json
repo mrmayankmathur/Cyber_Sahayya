@@ -1,5 +1,5 @@
 {
-  "name": "nagrik-saathi-web",
+  "name": "cyber-sahayya-web",
   "private": true,
   "version": "1.0.0",
   "scripts": { "dev": "next dev", "build": "next build --webpack", "start": "next start", "typecheck": "tsc --noEmit" },

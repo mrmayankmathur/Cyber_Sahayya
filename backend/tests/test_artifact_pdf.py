@@ -42,6 +42,7 @@ def test_private_pdf_content_comes_from_frozen_review(locale):
     assert all(DEMO_LABEL in page for page in pages)
     assert "12,000" not in pages[1] and "1,20,000" in pages[1]
     details = " ".join(pages[4:])
+    assert "Cyber Sahayya" in details
     assert "₹12,000" in details and "₹1,20,000" in details and "15,000" not in details
     assert "QA-REVIEW-61" in details
     if locale == "en-IN":
@@ -52,6 +53,7 @@ def test_private_pdf_content_comes_from_frozen_review(locale):
         assert "Officialsectionsleftunfilled" in compact
         assert "Documentsintheofficialguidance" in compact and "Salaryslipsapplywhererelevant" in compact
     acknowledgement, = text_pages(slip)
+    assert "Cyber Sahayya" in acknowledgement
     assert DEMO_LABEL in acknowledgement and reference in acknowledgement
     assert "29 Nov 2026" in acknowledgement
     assert not PdfReader(BytesIO(application)).get_fields()

@@ -1,4 +1,4 @@
-# Nagrik Saathi voice verification
+# Cyber Sahayya voice verification
 
 The voice tests on 29 November 2026 used the Burari income-certificate workflow. The host was an Apple M1 with 8 GB RAM, macOS 27.2.1 (26B131). Browser runs used Google Chrome 158.0.8127.38. The citizen page uses the same-origin Next.js proxy for recognition, playback and private PDFs.
 

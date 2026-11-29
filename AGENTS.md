@@ -2,7 +2,7 @@
 
 ## Product scope
 
-Nagrik Saathi is a voice-first, multilingual assistant for everyday tasks people take to a cyber café. Its scope includes paying college fees, filing grievances, and completing online forms. Keep the welcome question open-ended. Introduce a specific form or locality when it matters to the task the person describes.
+Cyber Sahayya is a voice-first, multilingual assistant for everyday tasks people take to a cyber café. Its scope includes paying college fees, filing grievances, and completing online forms. Keep the welcome question open-ended. Introduce a specific form or locality when it matters to the task the person describes.
 
 ## Project structure
 
