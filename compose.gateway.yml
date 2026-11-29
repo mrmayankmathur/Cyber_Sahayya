@@ -1,0 +1,11 @@
+# docker-compose.yml selects the service fragment by the presence of GEMINI_API_KEY.
+services:
+  gateway:
+    profiles: ["gemini"]
+  gateway-configured: {}
+  application: {}
+  application-configured:
+    volumes:
+      - gateway_auth:/run/nagrik-gateway:ro
+    environment:
+      NAGRIK_GATEWAY_KEY_FILE: /run/nagrik-gateway/token

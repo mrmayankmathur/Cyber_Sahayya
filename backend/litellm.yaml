@@ -1,0 +1,5 @@
+model_list:
+  - model_name: gemini-4-hydrogen
+    litellm_params:
+      model: gemini/gemini-4-hydrogen
+      api_key: os.environ/GEMINI_API_KEY

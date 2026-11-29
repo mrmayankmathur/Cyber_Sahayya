@@ -15,6 +15,35 @@ class ChecklistItem(BaseModel):
 
     id: str
     label: str
+    availability_field: str
+    source: str
+
+
+class Source(BaseModel):
+    title: str
+    url: str
+    locator: str
+    publication_date: str | None = None
+    sha256: str | None = None
+
+
+class DemoField(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    type: Literal["text", "integer"] = "text"
+    required: bool = True
+    section: str
+    target: str
+    role: Literal["form", "routing", "supporting", "checklist"]
+    source: str
+    label: dict[Literal["hi", "en", "ta"], str]
+    question: dict[Literal["hi", "en", "ta"], str]
+    explanation: dict[Literal["hi", "en", "ta"], str]
+
+
+class ExampleProfile(BaseModel):
+    values: dict[str, str]
+    sections: list[str]
 
 
 class Workflow(BaseModel):
@@ -27,8 +56,14 @@ class Workflow(BaseModel):
     version: str
     source_version: str
     synthetic_demo: Literal[True]
-    fields: dict[str, Literal["text", "integer"]]
+    demo_fields: dict[str, DemoField]
+    sources: dict[str, Source]
     checklist: list[ChecklistItem]
+    example_profile: ExampleProfile
+
+    @property
+    def fields(self) -> dict[str, str]:
+        return {key: specification.type for key, specification in self.demo_fields.items()}
 
     @property
     def config_hash(self) -> str:
@@ -42,12 +77,12 @@ class Workflow(BaseModel):
 class Registry(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    schema_version: Literal[1]
+    schema_version: Literal[2]
     workflows: list[Workflow]
 
 
 def load_workflow(service_id: str, jurisdiction_id: str) -> Workflow:
-    with (FIXTURE_DIR / "registry.v1.yaml").open(encoding="utf-8") as stream:
+    with (FIXTURE_DIR / "registry.v2.yaml").open(encoding="utf-8") as stream:
         registry = Registry.model_validate(yaml.safe_load(stream))
     for workflow in registry.workflows:
         if (workflow.service_id, workflow.jurisdiction_id) == (service_id, jurisdiction_id):

@@ -72,9 +72,18 @@ def test_correction_replay_and_new_approval(db, blank_pdf, monkeypatch):
         orm.add(session)
         orm.flush()
         fields = {
+            "service": {"type": "text", "value": "income_certificate", "confirmed": True},
+            "jurisdiction": {"type": "text", "value": "delhi.north.burari", "confirmed": True},
             "applicant_name": {"type": "text", "value": "Asha Udaharan", "confirmed": True},
+            "purpose": {"type": "text", "value": "Scholarship", "confirmed": True},
+            "address": {"type": "text", "value": "Gali 5, Burari, Delhi", "confirmed": True},
+            "income_owner": {"type": "text", "value": "Self", "confirmed": True},
             "occupation": {"type": "text", "value": "silai", "confirmed": True},
             "last_month_income_inr": {"type": "integer", "value": 15_000, "confirmed": True},
+            "income_period": {"type": "text", "value": "Last month", "confirmed": True},
+            "income_frequency": {"type": "text", "value": "Monthly", "confirmed": True},
+            "annual_family_income_inr": {"type": "integer", "value": 120_000, "confirmed": True},
+            "document_availability": {"type": "text", "value": "UNKNOWN", "confirmed": True},
         }
         update = TurnUpdate(
             expected_revision=0, locale="hi-IN", fields=fields,

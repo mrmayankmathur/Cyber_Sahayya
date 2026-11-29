@@ -24,8 +24,13 @@ sessions:
         version: demo-consent.v1
     recorded_turns:
       - turn_id: "00000000-0000-4000-8000-000000000201"
+        expected_revision: 0
         user_text: "Main silai karti hoon. Pichhle mahine pandrah hazaar kamaye."
-        response_json: {reply_text: *judge_question, locale: hi-IN, revision: 1}
+        system_action: field_proposed
+        changed_fields: [last_month_income_inr]
+        reply: {reply_text: *judge_question, locale: hi-IN, revision: 1}
+        # Fingerprint written by the original, text-only storage fixture.
+        legacy_payload_hash: eae475dc10d9a982dd35b0c7d217b62380c703b1d9525ad361c9128f2b11d7be
     # The judge speaks this after starting the demo. It is not a recorded turn.
     next_utterance: "Pandrah nahi, baarah hazaar the. Sirf pichhle mahine."
   - scenario: independent_applicant

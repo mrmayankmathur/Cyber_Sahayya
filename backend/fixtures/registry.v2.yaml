@@ -1,0 +1,134 @@
+schema_version: 2
+workflows:
+  - service_id: income_certificate
+    jurisdiction_id: delhi.north.burari
+    district: North Delhi
+    subdivision: Burari
+    version: burari-income-demo.v2.1
+    source_version: delhi-revenue-form-2026-10-14+income-guideline-v1.2
+    synthetic_demo: true
+    sources:
+      form:
+        title: Delhi Revenue Department income certificate application
+        url: https://cdn.s3waas.gov.in/s3f2201f5191c4e92cc5af043eebfd0946/uploads/2026/10/17919677739312.pdf
+        locator: Four-page Delhi Revenue form published at https://dmolddelhi.delhi.gov.in/form-2/
+        publication_date: '2026-10-14'
+        sha256: bba08b9e57f261617909329c8f8c25eb04cbcd75d1c0653f1c30a720c8dcea23
+      jurisdiction:
+        title: Delhi Revenue district and subdivision list
+        url: https://revenue.delhi.gov.in/revenue/list-villages
+        locator: District and Sub-Division Wise Village, row 3
+      guideline:
+        title: Delhi e-District income certificate guideline v1.2
+        url: https://edistrict.delhi.gov.in/Public/ViewUploadScanDocumentTemplate?q=riKGp6qbpouao2hGbLw4dJUtjAFtwDFpZutrIuogId0%3D
+        locator: Documents to be attached, item 6 (family income proof)
+    # Required for this private demo draft. The government form collects more information.
+    demo_fields:
+      service:
+        section: Form title
+        target: Income certificate application
+        role: routing
+        source: form
+        label: {en: Service, hi: "सेवा", ta: "சேவை"}
+        question: {en: "Do you want to prepare an income certificate application?", hi: "क्या आप आय प्रमाण पत्र का आवेदन तैयार करना चाहते हैं?", ta: "வருமானச் சான்றிதழுக்கு விண்ணப்பிக்க விரும்புகிறீர்களா?"}
+        explanation: {en: "An income certificate records income. This demo prepares a private draft.", hi: "आय प्रमाण पत्र में आय का विवरण होता है। इस डेमो में आपका निजी मसौदा बनेगा।", ta: "இந்தச் சான்றிதழில் வருமானம் பதிவு செய்யப்படுகிறது. இங்கே உங்கள் விண்ணப்ப வரைவு தயாராகும்."}
+      jurisdiction:
+        section: Revenue district list, row 3
+        target: Application jurisdiction (routing only)
+        role: routing
+        source: jurisdiction
+        label: {en: Jurisdiction, hi: "ज़िला और उपखंड", ta: "மாவட்டமும் உட்கோட்டமும்"}
+        question: {en: "Is the application for Burari subdivision in North Delhi?", hi: "क्या आवेदन उत्तरी दिल्ली के बुराड़ी उपखंड के लिए है?", ta: "இந்த விண்ணப்பம் வடக்கு டெல்லியின் புராரி உட்கோட்டத்திற்கானதா?"}
+        explanation: {en: "The demo covers Burari in North district. Please confirm the area for this application.", hi: "यह डेमो उत्तरी दिल्ली के बुराड़ी उपखंड के लिए है। कृपया आवेदन का इलाका पक्का करें।", ta: "இந்தச் சேவை வடக்கு டெல்லியின் புராரி உட்கோட்டத்திற்கு மட்டுமே. உங்கள் விண்ணப்பப் பகுதியை உறுதி செய்யுங்கள்."}
+      applicant_name:
+        section: "3. Name of beneficiary"
+        target: Page 1, beneficiary name
+        role: form
+        source: form
+        label: {en: Applicant's name, hi: "आवेदक का नाम", ta: "விண்ணப்பதாரரின் பெயர்"}
+        question: {en: "What full name should appear on your application?", hi: "आवेदन पर आपका पूरा नाम क्या लिखें?", ta: "விண்ணப்பத்தில் உங்கள் முழுப் பெயரை எப்படி எழுத வேண்டும்?"}
+        explanation: {en: "Give the full name of the person applying for their own certificate.", hi: "जिस व्यक्ति का आय प्रमाण पत्र बनना है, उसका पूरा नाम बताइए।", ta: "சான்றிதழ் யாருக்குத் தேவையோ அவருடைய முழுப் பெயரைச் சொல்லுங்கள்."}
+      purpose:
+        section: "13. Purpose"
+        target: Page 1, citizen's stated purpose
+        role: form
+        source: form
+        label: {en: Purpose, hi: "उद्देश्य", ta: "நோக்கம்"}
+        question: {en: "What do you need the certificate for?", hi: "आपको आय प्रमाण पत्र किस काम के लिए चाहिए?", ta: "எதற்காக வருமானச் சான்றிதழ் தேவை?"}
+        explanation: {en: "Describe the reason, for example your daughter's scholarship.", hi: "वजह बताइए, जैसे बेटी की छात्रवृत्ति।", ta: "உதாரணமாக, மகளின் கல்வி உதவித்தொகைக்காக என்று சொல்லலாம்."}
+      address:
+        section: "10. Present address"
+        target: Page 1, present address as given
+        role: form
+        source: form
+        label: {en: Present address, hi: "वर्तमान पता", ta: "தற்போதைய முகவரி"}
+        question: {en: "What is your present residential address?", hi: "आपके घर का वर्तमान पता क्या है?", ta: "உங்கள் தற்போதைய வீட்டு முகவரி என்ன?"}
+        explanation: {en: "Give the address where you live now, including the house or lane and locality.", hi: "जहाँ अभी रहते हैं, वहाँ का मकान या गली और इलाका बताइए।", ta: "இப்போது வசிக்கும் வீட்டின் எண் அல்லது தெருவின் பெயரையும் பகுதியையும் சொல்லுங்கள்."}
+      income_owner:
+        section: "15(f) and 16. Income details"
+        target: Supporting note identifying the earner. Item 15(f) applies only to other family members' monthly income.
+        role: supporting
+        source: form
+        label: {en: Earner, hi: "कमाने वाले का नाम या रिश्ता", ta: "சம்பாதித்தவர்"}
+        question: {en: "Whose income are you describing?", hi: "यह कमाई किसकी है?", ta: "இந்த வருமானத்தைச் சம்பாதித்தவர் யார்?"}
+        explanation: {en: "Say whether you earned it or identify the family member who did.", hi: "बताइए यह आपकी कमाई है या परिवार के किसी और सदस्य की।", ta: "இது உங்களுடைய வருமானமா அல்லது குடும்பத்தில் வேறு ஒருவருடையதா என்று சொல்லுங்கள்."}
+      occupation:
+        section: "16. Income from all sources"
+        target: Supporting note on the source of the stated income
+        role: supporting
+        source: form
+        label: {en: Income source, hi: "कमाई का ज़रिया", ta: "வருமானம் வந்த வழி"}
+        question: {en: "Where did that income come from?", hi: "यह कमाई किस काम या स्रोत से आई?", ta: "இந்த வருமானம் எந்த வேலை அல்லது தொழிலில் கிடைத்தது?"}
+        explanation: {en: "For example, tailoring, wages, or rent. Name the source of this particular income.", hi: "जैसे सिलाई, मज़दूरी या किराया। इस कमाई का स्रोत बताइए।", ta: "உதாரணமாகத் தையல், கூலி அல்லது வாடகை என்று சொல்லலாம்."}
+      last_month_income_inr:
+        type: integer
+        section: "16. Income from all sources"
+        target: Supporting note for the separately stated period. Never an automatic entry in household totals.
+        role: supporting
+        source: form
+        label: {en: Amount for this period, hi: "इस अवधि की रकम", ta: "இந்தக் காலத்தில் கிடைத்த தொகை"}
+        question: {en: "How many rupees came from that source in the period you mean?", hi: "उस अवधि में इस काम से कितने रुपये मिले?", ta: "அந்தக் காலத்தில் இந்த வேலை மூலம் எத்தனை ரூபாய் கிடைத்தது?"}
+        explanation: {en: "Give the amount for this one income entry. The annual family total is asked separately.", hi: "सिर्फ़ इस कमाई की रकम बताइए। पूरे परिवार की सालाना आय अलग से पूछी जाएगी।", ta: "இந்த வேலைக்குக் கிடைத்த தொகையை மட்டும் சொல்லுங்கள். குடும்பத்தின் ஆண்டு வருமானம் பின்னர் தனியாகக் கேட்கப்படும்."}
+      income_period:
+        section: "16. Income from all sources"
+        target: Supporting note preserving the period the earner described
+        role: supporting
+        source: form
+        label: {en: Income period, hi: "कमाई की अवधि", ta: "வருமானம் கிடைத்த காலம்"}
+        question: {en: "Which period did that amount cover?", hi: "यह रकम किस अवधि की थी?", ta: "இந்தத் தொகை எந்தக் காலத்திற்கானது?"}
+        explanation: {en: "For example, last month or the last week. This describes the amount you gave.", hi: "जैसे पिछला महीना या पिछला हफ़्ता। यह उसी रकम की अवधि है।", ta: "உதாரணமாகக் கடந்த மாதம் அல்லது கடந்த வாரம் என்று சொல்லலாம்."}
+      income_frequency:
+        section: "16. Income from all sources"
+        target: Supporting note preserving the recurrence the earner described
+        role: supporting
+        source: form
+        label: {en: Frequency, hi: "कमाई कितनी बार मिलती है", ta: "எவ்வளவு அடிக்கடி கிடைக்கும்"}
+        question: {en: "How often do you receive this income?", hi: "यह कमाई कितनी बार मिलती है?", ta: "இந்த வருமானம் எவ்வளவு அடிக்கடி கிடைக்கிறது?"}
+        explanation: {en: "Say whether it is monthly, weekly, irregular, or a one-time payment.", hi: "बताइए हर महीने, हर हफ़्ते, कभी-कभी या सिर्फ़ एक बार मिली।", ta: "மாதந்தோறும், வாரந்தோறும், எப்போதாவது அல்லது ஒரே ஒரு முறை என்று சொல்லலாம்."}
+      annual_family_income_inr:
+        type: integer
+        section: "16(b). Annual family income"
+        target: Page 2, whole family's annual income across all sources
+        role: form
+        source: form
+        label: {en: Annual family income, hi: "परिवार की सालाना आय", ta: "குடும்பத்தின் ஆண்டு வருமானம்"}
+        question: {en: "What is your whole family's total annual income from all sources, in rupees?", hi: "सभी स्रोतों से पूरे परिवार की कुल सालाना आय कितने रुपये है?", ta: "அனைத்து வழிகளிலும் உங்கள் குடும்பம் முழுவதும் ஓராண்டில் சம்பாதித்த மொத்தத் தொகை எத்தனை ரூபாய்?"}
+        explanation: {en: "Include the family's income from every source for the year. Please state the total yourself.", hi: "साल भर में परिवार के सभी सदस्यों की सभी स्रोतों से कमाई जोड़कर कुल रकम बताइए।", ta: "ஓராண்டில் குடும்பத்தினர் அனைவரும் சம்பாதித்த தொகையைச் சேர்த்து மொத்த வருமானத்தைச் சொல்லுங்கள்."}
+      document_availability:
+        section: "Guideline item 6. Family income proof"
+        target: Demo checklist reporting availability; no document is attached or verified
+        role: checklist
+        source: guideline
+        label: {en: Family income proof, hi: "परिवार की आय का प्रमाण", ta: "குடும்ப வருமானத்திற்கான ஆதாரம்"}
+        question: {en: "Do you have family income proof available, or is its availability unknown?", hi: "परिवार की आय का प्रमाण आपके पास है, नहीं है, या अभी पता नहीं?", ta: "குடும்ப வருமானத்திற்கான ஆதாரம் உங்களிடம் உள்ளதா, இல்லையா, அல்லது தெரியவில்லையா?"}
+        explanation: {en: "The guideline asks for family income proof and mentions salary slips where applicable. You can say you do not know yet.", hi: "दिशानिर्देश परिवार की आय का प्रमाण माँगते हैं। वेतन पर्ची जहाँ लागू हो वहाँ देनी होती है। आप अभी पता नहीं भी कह सकते हैं।", ta: "குடும்ப வருமானத்திற்கான ஆதாரத்தை வழிகாட்டுதல் கேட்கிறது. பொருந்தும்போது சம்பளச் சீட்டு குறிப்பிடப்பட்டுள்ளது. தெரியவில்லை என்றும் சொல்லலாம்."}
+    checklist:
+      - id: family_income_proof
+        label: Family income proof
+        availability_field: document_availability
+        source: guideline
+    example_profile:
+      values:
+        applicant_name: Asha Udaharan
+        address: "House 7, Udaharan Gali, Burari"
+      sections: ["3. Name of beneficiary", "10. Present address"]

@@ -1,0 +1,14 @@
+{
+  "name": "nagrik-saathi-web",
+  "private": true,
+  "version": "1.0.0",
+  "scripts": { "dev": "next dev", "build": "next build --webpack", "start": "next start", "typecheck": "tsc --noEmit" },
+  "dependencies": {
+    "@fontsource-variable/dm-sans": "^5.2.0",
+    "lucide-react": "0.561.0",
+    "next": "16.4.6",
+    "react": "19.2.7",
+    "react-dom": "19.2.7"
+  },
+  "devDependencies": { "@types/node": "^22.0.0", "@types/react": "^19.2.0", "@types/react-dom": "^19.2.0", "typescript": "5.9.3" }
+}

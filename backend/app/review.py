@@ -9,6 +9,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.dialogue import display_value, localized
 from app.models import (
     ApplicationStatus,
     Approval,
@@ -22,15 +23,32 @@ from app.storage import StaleRevision, lock_session
 
 
 def _review_payload(session: DemoSession) -> dict[str, Any]:
-    if not session.locale or not session.service_id or not session.jurisdiction_id:
-        raise ValueError("Choose a language, service and jurisdiction before review.")
     workflow = load_workflow(session.service_id, session.jurisdiction_id)
+    missing = [key for key, spec in workflow.demo_fields.items()
+               if spec.required and not session.fields.get(key, {}).get("confirmed")]
+    if not session.locale:
+        missing.insert(0, "locale")
+    mapping = {key: spec.model_dump(mode="json", include={"section", "target", "role", "source", "label"})
+               for key, spec in workflow.demo_fields.items()}
+    sections = list(dict.fromkeys(mapping[key]["section"] for key in mapping
+                                 if session.fields.get(key, {}).get("origin") == "example_profile"))
+    checklist = []
+    for item in workflow.checklist:
+        entry = session.fields.get(item.availability_field, {})
+        checklist.append({**item.model_dump(mode="json"), "availability": entry.get("value", "UNKNOWN"),
+                          "confirmed": entry.get("confirmed", False)})
     return {
         "fields": deepcopy(session.fields),
         "locale": session.locale,
         "service_id": workflow.service_id,
         "jurisdiction_id": workflow.jurisdiction_id,
-        "checklist": [item.model_dump(mode="json") for item in workflow.checklist],
+        "checklist": checklist,
+        "complete": not missing,
+        "missing_fields": missing,
+        "field_mapping": mapping,
+        "field_order": list(mapping),
+        "example_profile_sections": sections,
+        "sources": {key: src.model_dump(mode="json") for key, src in workflow.sources.items()},
         "source_version": workflow.source_version,
         "config_version": workflow.version,
         "config_hash": workflow.config_hash,
@@ -49,6 +67,53 @@ def _snapshot_hash(session: DemoSession, payload: dict[str, Any]) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+def review_summary(payload: dict) -> str:
+    locale = payload["locale"]
+    lang = (locale or "hi-IN").split("-")[0]
+    lines = [localized(locale, "आपके मसौदे का सारांश।", "Your draft so far.", "உங்கள் வரைவின் சுருக்கம்.")]
+    imported = []
+    for key in payload["field_order"]:
+        field = payload["fields"].get(key)
+        if field is None:
+            continue
+        mapping = payload["field_mapping"][key]
+        label = mapping["label"][lang]
+        value = display_value(field["value"], locale)
+        if not field["confirmed"]:
+            value += " (" + localized(locale, "पुष्टि बाकी", "unconfirmed", "இன்னும் உறுதிசெய்யவில்லை") + ")"
+        lines.append(f"{label} — {value}.")
+        if field.get("origin") == "example_profile":
+            imported.append(label)
+    if imported:
+        prefix = localized(locale, "उदाहरण प्रोफ़ाइल से भरे गए भाग", "Sections filled from the example profile",
+                           "மாதிரி விவரங்களிலிருந்து நிரப்பிய பகுதிகள்")
+        lines.append(f"{prefix} — {', '.join(imported)}.")
+    if payload["complete"]:
+        lines.append(localized(locale, "क्या आप इस डेमो मसौदे को मंज़ूरी देते हैं?", "Do you approve this demo draft?",
+                               "இந்த விண்ணப்ப வரைவுக்கு ஒப்புதல் அளிக்கிறீர்களா?"))
+    else:
+        pending = [payload["field_mapping"][key]["label"][lang] if key in payload["field_mapping"]
+                   else localized(locale, "भाषा", "Language", "மொழி") for key in payload["missing_fields"]]
+        lines.append(localized(locale, "अभी इनकी पुष्टि बाकी है", "Still to confirm", "உறுதிசெய்ய வேண்டியவை")
+                     + " — " + ", ".join(pending) + ".")
+        lines.append(localized(locale, "आगे बढ़ने के लिए ‘जारी रखो’ कहें।", "Say 'continue' to return to the form.",
+                               "விண்ணப்பத்தைத் தொடர ‘தொடருங்கள்’ என்று சொல்லுங்கள்."))
+    return " ".join(lines)
+
+
+def review_result(revision: int, digest: str, payload: dict, display_text: str | None = None) -> dict:
+    return {"revision": revision, "snapshot_hash": digest, "payload": payload,
+            "complete": payload["complete"], "missing_fields": payload["missing_fields"],
+            "display_text": display_text if display_text is not None else review_summary(payload)}
+
+
+def current_progress(session: DemoSession) -> dict:
+    payload = _review_payload(session)
+    if payload["config_hash"] != session.config_hash:
+        raise StaleRevision("Use POST /v1/review to review the updated workflow")
+    return review_result(session.revision, _snapshot_hash(session, payload), payload)
+
+
 def prepare_review(db: Session, session_id: UUID, expected_revision: int) -> ReviewSnapshot:
     session = lock_session(db, session_id)
     if session.revision != expected_revision:
@@ -56,30 +121,33 @@ def prepare_review(db: Session, session_id: UUID, expected_revision: int) -> Rev
     payload = _review_payload(session)
     previous = db.get(ReviewSnapshot, (session_id, session.revision))
     config_changed = session.config_hash != payload["config_hash"]
-    if (
-        previous is not None
-        and not config_changed
-        and previous.snapshot_hash == _snapshot_hash(session, payload)
-    ):
-        return previous
-
-    # A new workflow version or changed content cannot replace a citizen's existing snapshot.
-    if config_changed or previous is not None:
-        session.revision += 1
-    session.config_hash = payload["config_hash"]
-    session.status = ApplicationStatus.READY_FOR_REVIEW
-    snapshot = ReviewSnapshot(
-        session_id=session_id, revision=session.revision,
-        snapshot_hash=_snapshot_hash(session, payload), payload=payload,
-    )
-    db.add(snapshot)
+    snapshot = previous
+    if previous is None or config_changed or previous.snapshot_hash != _snapshot_hash(session, payload):
+        if config_changed or previous is not None:
+            session.revision += 1
+        session.config_hash = payload["config_hash"]
+        session.status = ApplicationStatus.READY_FOR_REVIEW if payload["complete"] else ApplicationStatus.DRAFT
+        snapshot = ReviewSnapshot(
+            session_id=session_id, revision=session.revision,
+            snapshot_hash=_snapshot_hash(session, payload), payload=payload,
+        )
+        db.add(snapshot)
+    if payload["complete"]:
+        session.pending_context = {
+            "phase": "REVIEW", "previous_question": review_summary(payload),
+            "awaiting_confirmation": "final_approval", "review_revision": session.revision,
+            "snapshot_hash": snapshot.snapshot_hash,
+        }
+    else:
+        session.pending_context = {**session.pending_context, "phase": "PARTIAL_REVIEW",
+                                   "previous_question": review_summary(payload)}
     db.flush()
     return snapshot
 
 
 def _require_current_review(db: Session, session: DemoSession) -> None:
     snapshot = db.get(ReviewSnapshot, (session.session_id, session.revision))
-    if snapshot is None or session.status == ApplicationStatus.DRAFT:
+    if snapshot is None or not snapshot.payload.get("complete") or session.status == ApplicationStatus.DRAFT:
         raise StaleRevision("Present the current application for review first.")
     payload = _review_payload(session)
     if (
@@ -94,6 +162,11 @@ def approve_review(db: Session, session_id: UUID, revision: int, snapshot_hash: 
     if session.revision != revision:
         raise StaleRevision("The application changed after this review.")
     _require_current_review(db, session)
+    context = session.pending_context
+    if (context.get("phase"), context.get("review_revision"), context.get("snapshot_hash")) != (
+        "REVIEW", revision, snapshot_hash,
+    ):
+        raise StaleRevision("Explicit approval must identify the current final review.")
     existing = db.scalar(select(Approval).where(
         Approval.session_id == session_id, Approval.revision == revision,
         Approval.snapshot_hash == snapshot_hash,

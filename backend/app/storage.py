@@ -8,6 +8,7 @@ from uuid import UUID
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr
 from sqlalchemy import delete, func, select
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from app.models import ApplicationStatus, DemoSession, VoiceTurn
@@ -23,16 +24,19 @@ class StorageInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
-class TextField(StorageInput):
+class ReviewedField(StorageInput):
+    confirmed: StrictBool
+    origin: Literal["example_profile"] | None = None
+
+
+class TextField(ReviewedField):
     type: Literal["text"]
     value: StrictStr
-    confirmed: StrictBool
 
 
-class IntegerField(StorageInput):
+class IntegerField(ReviewedField):
     type: Literal["integer"]
     value: StrictInt
-    confirmed: StrictBool
 
 
 FieldValue = Annotated[TextField | IntegerField, Field(discriminator="type")]
@@ -71,6 +75,14 @@ class StaleRevision(ValueError):
     """The caller needs the current draft before applying this operation."""
 
 
+class SessionBusy(Exception):
+    """Another transaction is committing a mutation for this citizen."""
+
+
+class SessionUnavailable(Exception):
+    """The secret or the active session could not be resolved."""
+
+
 def hash_secret(secret: str) -> bytes:
     return hashlib.sha256(secret.encode("utf-8")).digest()
 
@@ -93,12 +105,17 @@ def create_session(db: Session) -> tuple[DemoSession, str]:
 
 def lock_session(db: Session, session_id: UUID) -> DemoSession:
     # Re-read even if another operation loaded the row into the identity map earlier.
-    session = db.scalar(
-        select(DemoSession).where(DemoSession.session_id == session_id)
-        .with_for_update().execution_options(populate_existing=True)
-    )
+    try:
+        session = db.scalar(
+            select(DemoSession).where(DemoSession.session_id == session_id)
+            .with_for_update(nowait=True).execution_options(populate_existing=True)
+        )
+    except OperationalError as exc:
+        if getattr(exc.orig, "sqlstate", None) == "55P03":
+            raise SessionBusy from exc
+        raise
     if session is None or session.expires_at <= datetime.now(UTC):
-        raise LookupError("Session is missing or expired")
+        raise SessionUnavailable("Session is missing or expired")
     return session
 
 
@@ -116,22 +133,9 @@ def record_turn(
     if session.revision != update.expected_revision:
         raise StaleRevision("The draft changed before this turn")
 
-    workflow = load_workflow(session.service_id, session.jurisdiction_id)
-    fields = session.fields.copy()
-    for name, field in update.fields.items():
-        if workflow.fields.get(name) != field.type:
-            raise ValueError(f"Field does not match the service registry: {name}")
-        fields[name] = field.model_dump()
-
     locale = session.locale if update.locale is None else update.locale
-    config_hash = workflow.config_hash
-    if (fields, locale, config_hash) != (session.fields, session.locale, session.config_hash):
-        session.fields = fields
-        session.locale = locale
-        session.config_hash = config_hash
-        session.revision += 1
-        session.status = ApplicationStatus.DRAFT
-
+    workflow = load_workflow(session.service_id, session.jurisdiction_id)
+    apply_fields(session, workflow, update.fields, locale)
     session.pending_context = update.pending_context.model_dump()
     session.consents = {
         **session.consents,
@@ -146,6 +150,25 @@ def record_turn(
     ))
     db.flush()
     return outcome
+
+
+def apply_fields(session, workflow, patch: dict[str, FieldValue], locale: str | None) -> dict:
+    """Install only actual changes, advancing the entire reviewed content by one revision."""
+    changed = {}
+    for name, field in patch.items():
+        if workflow.fields.get(name) != field.type:
+            raise ValueError(f"Field does not match the service registry: {name}")
+        value = field.model_dump(exclude_none=True)
+        if session.fields.get(name) != value:
+            changed[name] = value
+    config_hash = workflow.config_hash
+    if changed or locale != session.locale or config_hash != session.config_hash:
+        session.fields = {**session.fields, **changed}
+        session.locale = locale
+        session.config_hash = config_hash
+        session.revision += 1
+        session.status = ApplicationStatus.DRAFT
+    return changed
 
 
 def purge_expired(db: Session) -> int:

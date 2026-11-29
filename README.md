@@ -1,25 +1,92 @@
-# Nagrik Saathi storage
+# Nagrik Saathi · Burari income-certificate demo
 
-One temporary session holds one Burari income-certificate application. Start the local Python 3.12 API and PostgreSQL 16 from the repository root.
+A citizen can speak, type, correct and review a private Burari income-certificate draft on a phone. The page offers Hindi/Hinglish, Tamil and English. Each visitor gets a private session and can download a filled application and demo slip after approving the current review. PostgreSQL 16 holds the draft until deletion or expiry.
 
 ```sh
-docker compose up --build -d
-docker compose exec backend python -m app.seed
+docker compose up --build -d --wait
 docker compose exec backend python -m pytest -q
 ```
 
-Compose applies the migration before starting FastAPI at `http://127.0.0.1:8000`. Seeding is optional. Each `POST /sessions` returns a fresh ID, a random bearer secret and an expiry time. Keep the secret for the current visitor and send it in the `Authorization: Bearer …` header to `GET /sessions/current` or `DELETE /sessions/current`. Only the SHA-256 digest is stored. The initial locale is null and the fields are empty.
+Open the mobile page, choose a language or hold the microphone and confirm the detected language. Release to send. Each recording stops at 25 seconds. The page also offers typed answers, choices and labelled synthetic examples with separate preview and send controls. The first image build downloads checksum-verified models. The running stack works without API keys. [Local mobile page](http://localhost:3000) · [Local API docs](http://127.0.0.1:8000/docs) · [Model installation and checksums](backend/whisper/README.md)
 
-## Judge fixture
+Compose applies Alembic before starting the API. Each new browser session starts fresh. To load the two isolated developer fixtures, run `docker compose exec backend python -m app.seed`. To host the judge page on a server, serve the web service behind HTTPS and route the entire origin, including `/v1/`, to that service. The browser uses the same origin for the microphone, approved documents and authenticated turns. The published Compose ports bind to loopback for the host's reverse proxy.
 
-The versioned registry supplies the service fields, synthetic checklist and workflow version. The fictional judge starts with ₹15,000 recorded as unconfirmed tailoring income for the previous month. The ₹12,000 correction is the next example utterance. The second applicant has an independent session. Use the corresponding fixture secret with the current-session endpoint to inspect either fixture. Seeding again preserves existing progress. To restart the judge's scenario, delete that session using its fixture secret and rerun the seed. [Service registry](backend/fixtures/registry.v1.yaml) · [Demo sessions and turns](backend/fixtures/sessions.v1.yaml)
+## Speech paths
 
-## Storage lifecycle
+The default image runs whisper.cpp and Silero on CPU and speaks with eSpeak NG. Hindi read-backs use Devanagari and say amounts in words. Six digest-checked examples use the normal turn endpoint. An uploaded microphone recording always enters the real recognizer. A failed or unclear recording offers another attempt and text entry. Replay fetches the saved turn's reply without resubmitting the answer. The session help panel exports browser, OS, paths and time from microphone release to first playback.
 
-- `record_turn` accepts a typed update and hashes the original input for replay detection. A retry with the same input and turn ID returns the stored reply. A changed field value, confirmation flag, locale or workflow configuration advances the revision. Conversation state and consent updates alone retain the revision.
-- `prepare_review` stores the exact review payload and binds its hash to the session and revision. `approve_review` takes the revision and hash from that review. `store_pdfs` accepts both rendered documents for the current approval. These operations take a session row lock and run in the caller's transaction. An edit requires another review and approval before new PDFs can be stored.
-- Sessions expire after 24 hours. The API denies access at expiry and purges expired rows at startup and every 60 seconds while running. A parent deletion cascades to turns, reviews, approvals and both PDF kinds in one transaction.
+### Use server-side provider keys
 
-## Running the suite locally
+From the repository root, run `cp -n .env.example .env`, then edit `.env`. Set either or both keys. Leaving both blank runs the local speech and proposal paths. [Environment template](.env.example)
 
-With Python 3.12 and the dependencies from `backend/requirements-test.txt` installed, set `TEST_DATABASE_URL` to a PostgreSQL 16 database using a role with `CREATEDB`, then run `python -m pytest -q` from the repository root. The tests create and drop their own uniquely named databases, exercise a full Alembic upgrade/downgrade/upgrade, seed twice, and check constraints and session isolation. To run the API, seed or migrations locally, set `DATABASE_URL` and run their commands from `backend/`.
+| Variable | Used by | Key to supply |
+| --- | --- | --- |
+| `SARVAM_API_KEY` | FastAPI | Sarvam subscription key with Saaras STT and Bulbul TTS access. [Sarvam authentication](https://docs.sarvam.ai/api-reference/authentication) |
+| `GEMINI_API_KEY` | Bundled LiteLLM gateway | Google AI Studio key with access to the configured Gemini Flash model. [Gemini API keys](https://aistudio.google.com/apikey) |
+
+Run `docker compose up --build -d --wait` after saving the keys. On the first Gemini-enabled start, Compose pulls the LiteLLM gateway image. It waits for the gateway's health check before starting FastAPI. Docker passes the Sarvam key to FastAPI and the Gemini key to LiteLLM. The gateway generates its own internal authentication token and shares it with FastAPI through a private Docker volume. Visitors open the page with their own private session.
+
+Open the voice configuration and check `locales[].stt_path`, `locales[].tts_path` and `llm_path` to see the selected routes. Startup probes each configured provider with synthetic data. A successful Sarvam probe enables that locale's cloud speech path. A successful Gemini probe enables its typed field proposals. The citizen grants consent before a microphone recording goes to Sarvam. [Active speech configuration](http://localhost:3000/v1/voice-config) · [Saaras REST](https://docs.sarvam.ai/api-reference/speech-to-text/transcribe) · [Bulbul REST](https://docs.sarvam.ai/api-reference/text-to-speech/convert)
+
+For an existing LiteLLM gateway, leave `GEMINI_API_KEY` blank and set `LITELLM_BASE_URL` to its API root, `LITELLM_MODEL` to the gateway's deployment name for the configured Flash model, and `LITELLM_API_KEY` if the gateway requires authentication. [Gemini model IDs](https://aistudio.google.com/docs/models) · [LiteLLM Gemini provider](https://docs.litellm.ai/docs/providers/gemini)
+
+For language coverage, microphone trials and latency measurements on the 8 GB M1, see the [voice verification report](docs/voice-verification.md).
+
+## Citizen API
+
+Every call after session creation takes `Authorization: Bearer <secret>`. All responses containing citizen data use `Cache-Control: no-store`.
+
+| Method and path | Request or result |
+| --- | --- |
+| `POST /v1/sessions` | Creates a fresh private session. Returns its ID, secret, revision and expiry. |
+| `GET /v1/sessions/current` | Reads the visitor's fields, confirmation flags, selected language and pending question. |
+| `POST /v1/voice-turns` | Accepts JSON text, or multipart with `audio`. Supply a fresh UUID `turn_id` and the last seen `expected_revision`. |
+| `GET /v1/voice-config` | Public supported UI locales, active adapters and synthetic sample catalogue. |
+| `GET /v1/voice-samples/{id}` | Public synthetic WAV from that catalogue. |
+| `POST /v1/sessions/current/voice-consent` | Send `{"allow":true}` to allow or `{"allow":false}` to revoke Sarvam microphone transcription. |
+| `GET /v1/review` | Reads progress and outstanding confirmations. |
+| `POST /v1/review` | Send `{"expected_revision": n}` to present the current summary. Returns the reviewed payload, revision, SHA-256 hash, completeness and missing fields. |
+| `POST /v1/approve` | After hearing the final review, send `{"revision": n, "snapshot_hash": "…", "confirm": true}`. Returns two private artifact links. |
+| `GET /v1/artifacts/{kind}` | Downloads `filled_application` or `demo_slip` for the current approval. Returned links also bind the approval ID. |
+| `GET /v1/voice-turns/{turn_id}/audio` | Returns private WAV audio on demand when the turn response includes an audio link. |
+| `DELETE /v1/sessions/current` | Send `{"confirm": true}` to erase the session, turns, reviews, approvals and PDFs in one transaction. |
+
+### Text and audio turns
+
+Choose Hindi, Tamil or English, confirm the service and jurisdiction, then answer one question at a time. A typical correction request looks like this. Replace the example revision with the value returned by your last turn.
+
+```json
+{
+  "turn_id": "b2de5a3a-6e7d-43fb-b08f-9dbd7613081f",
+  "expected_revision": 1,
+  "text": "Pandrah nahi, baarah hazaar the. Sirf pichhle mahine."
+}
+```
+
+The reply includes `transcript`, `system_action`, a `changed_fields` patch, `revision`, `display_text`, `tts_text` and `audio`. A field read-back takes one `haan`. The annual family total has its own question. Confirming that document availability is unknown records `UNKNOWN` in the checklist. A spoken approval in the final review also requires the current `snapshot_hash` on that turn.
+
+`Phir bolo`, `samjhao`, `pause`, `jaari rakho`, `switch to English` and `review karo` are supported. Choosing `use example profile` explicitly fills the example's available name and address, identifies their form sections, and leaves the imported fields awaiting confirmation.
+
+For audio, send multipart form fields `turn_id`, `expected_revision`, optional `snapshot_hash`, and a single `audio` file up to 8 MiB. A labelled example also supplies its `sample_id`. The backend checks the bytes against that sample's SHA-256. Each actual recording has one STT dispatch, including concurrent retries. Silence or an unclear recording returns 422. A temporary provider failure can be retried once for TTS or Gemini. The reply's `speech_meta` identifies the chosen adapters and spoken locale.
+
+### Retry and privacy
+
+A committed turn is looked up by session and turn ID before revision and lock checks. Its fingerprint covers normalized text (Unicode NFC and whitespace), expected revision, review hash and, for uploads, content type and SHA-256 of the audio. Filenames are ignored. Exact retries return the original result. A reused ID with different input or a stale revision returns 409. A busy session returns 423 with `Retry-After`; retry the same ID and body. If the pending question changed during speech recognition or extraction, read the current state before answering again.
+
+The turn and its state change commit together. STT and the optional proposal run between transactions. TTS runs on a separate authenticated read. PostgreSQL stores the replayable text outcome and digests. The session secret, private audio, audio URLs and provider credentials are excluded. A reviewed edit invalidates old download links immediately and requires a new final review. Sessions expire after 24 hours. The API refuses expired credentials immediately and purges expired data on startup and every minute while running.
+
+## Judge fixture and form mapping
+
+The synthetic judge starts before the correction, with ₹15,000 unconfirmed. The second fixture belongs to a different applicant. Use the corresponding test secret to inspect a fixture. To restart the judge from the beginning, confirm deletion of that fixture and rerun the seed. [Demo sessions and turns](backend/fixtures/sessions.v1.yaml)
+
+The versioned Burari registry maps the beneficiary's name, present address, purpose and annual family total to items 3, 10, 13 and 16(b). The official four-page form is pinned by SHA-256. Its accompanying sheet preserves the earner, source, stated amount, period, frequency and checklist. It leaves uncollected form boxes blank. The slip carries the demo reference, date and unsubmitted status. [Service registry](backend/fixtures/registry.v2.yaml) · [Official Delhi form index](https://dmolddelhi.delhi.gov.in/form-2/)
+
+## Tests outside Docker
+
+Use Python 3.12, `backend/requirements-test.txt`, Chromium with Hindi fonts, and PostgreSQL 16. Set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to Chromium's executable or install Playwright's Chromium. Set `TEST_DATABASE_URL` to a database using a role with `CREATEDB`, then run `python -m pytest -q` from the repository root. The suite creates and drops its own databases. For migrations, seeding and local API startup, set `DATABASE_URL` and run from `backend/`.
+
+To repeat the mobile checks with the running keyless stack and Python Playwright, run the browser suite from the repository root. It exercises a new private session, a labelled example, a freely typed correction, review playback, approval and both PDF downloads. Use the optional report to inspect browser, OS and adapter evidence. To measure push-to-talk latency with independent recordings, follow the [browser timing procedure](docs/voice-latency.md).
+
+```sh
+python frontend/tests/browser_checks.py --url http://localhost:3000 --report /tmp/nagrik-browser.json
+```

@@ -3,3 +3,11 @@ __pycache__/
 .pytest_cache/
 .venv/
 .env
+.env.*
+.envrc
+*.env
+!/.env.example
+!/backend/fixtures/compose.local.env
+node_modules/
+.next/
+*.tsbuildinfo
