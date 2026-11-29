@@ -46,6 +46,11 @@ class ExampleProfile(BaseModel):
     sections: list[str]
 
 
+class IntakeAliases(BaseModel):
+    service: list[str]
+    jurisdiction: list[str]
+
+
 class Workflow(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -60,6 +65,7 @@ class Workflow(BaseModel):
     sources: dict[str, Source]
     checklist: list[ChecklistItem]
     example_profile: ExampleProfile
+    intake_aliases: IntakeAliases
 
     @property
     def fields(self) -> dict[str, str]:
@@ -81,10 +87,13 @@ class Registry(BaseModel):
     workflows: list[Workflow]
 
 
-def load_workflow(service_id: str, jurisdiction_id: str) -> Workflow:
+def load_workflow(service_id: str | None, jurisdiction_id: str | None) -> Workflow:
+    """An incomplete route can consult the sole demo candidate to ask intake questions."""
     with (FIXTURE_DIR / "registry.v2.yaml").open(encoding="utf-8") as stream:
         registry = Registry.model_validate(yaml.safe_load(stream))
-    for workflow in registry.workflows:
-        if (workflow.service_id, workflow.jurisdiction_id) == (service_id, jurisdiction_id):
-            return workflow
+    matches = [workflow for workflow in registry.workflows
+               if (service_id is None or service_id == workflow.service_id)
+               and (jurisdiction_id is None or jurisdiction_id == workflow.jurisdiction_id)]
+    if len(matches) == 1:
+        return matches[0]
     raise KeyError((service_id, jurisdiction_id))

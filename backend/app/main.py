@@ -15,6 +15,7 @@ from starlette.concurrency import run_in_threadpool
 from app import engine, local_speech, providers
 from app.database import SessionLocal
 from app.dialogue import recognition_locale as stt_locale
+from app.knowledge import RuleAnswer
 from app.models import ApplicationStatus
 from app.storage import Consent, FieldValue, SessionBusy, SessionUnavailable, StaleRevision, purge_expired
 from app.turn_input import Digest, IncomingTurn, TurnInput, read_turn
@@ -132,6 +133,7 @@ class VoiceResponse(BaseModel):
     snapshot_hash: Digest | None = None
     review: ReviewResponse | None = None
     approval: ApprovalResponse | None = None
+    knowledge: RuleAnswer | None = None
     speech_meta: dict[str, str] | None = None
 
 

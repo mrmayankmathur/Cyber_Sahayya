@@ -15,6 +15,49 @@ from pypdf import PdfReader
 from summary_playback import check_summary_playback
 
 
+def official_sources_check(browser, url):
+    """A fresh mobile session discovers its route, answers a rule question and resumes intake."""
+    context = browser.new_context(viewport={"width": 390, "height": 844})
+    page = context.new_page()
+    wait_turn = lambda response: response.url.endswith("/v1/voice-turns") and response.request.method == "POST"
+
+    def say(text):
+        page.get_by_role("textbox", name="Your answer").fill(text)
+        with page.expect_response(wait_turn) as sent:
+            page.get_by_role("button", name="Send answer").click()
+        assert sent.value.ok, sent.value.status
+        turn = sent.value.json()
+        expect(page.locator(".voice-core h2")).to_have_text(turn["display_text"])
+        return turn
+
+    try:
+        page.goto(url)
+        with page.expect_response(wait_turn) as selection:
+            page.get_by_role("button", name="हिन्दी", exact=True).click()
+        assert "क्या करवाना चाहते" in selection.value.json()["display_text"]
+        location = say("Mujhe income certificate chahiye")
+        assert "Burari" not in location["display_text"] and "बुराड़ी" not in location["display_text"]
+        say("Main Burari se hoon")
+        payslip = say("Salary slip nahi hai")
+        assert payslip["knowledge"]["status"] == "supported" and not payslip["changed_fields"]
+        rule = say("Kya officer se attest karana hai?")
+        card = page.locator(".voice-core .rule-sources")
+        card.locator("summary").click()
+        for citation in rule["knowledge"]["citations"]:
+            source = card.get_by_role("link", name=citation["source_title"], exact=True)
+            expect(source).to_have_attribute("href", citation["source_url"])
+            expect(card.get_by_text(citation["section"], exact=True)).to_be_visible()
+            expect(card.get_by_text(citation["excerpt"], exact=True)).to_be_visible()
+        alternative = say("Kya mere client ka WhatsApp message proof chalega?")
+        assert alternative["knowledge"]["status"] == "unverified"
+        expect(page.locator(".voice-core h2")).to_contain_text("Yeh alternative verify nahi hua.")
+        next_turn = say("Mera naam Asha Udaharan hai")
+        assert next_turn["changed_fields"]["applicant_name"]["confirmed"]
+        expect(page.locator(".turn-log .rule-sources summary")).to_have_count(3)
+    finally:
+        context.close()
+
+
 def language_recovery_check(browser, url):
     """Resume an English guess, choose Hindi, then switch a partly completed draft to Tamil."""
     ctx = browser.new_context(viewport={"width": 390, "height": 844})
@@ -43,8 +86,10 @@ def language_recovery_check(browser, url):
         assert hindi["locale"] == "hi-IN" and hindi["speech_meta"]["speech_locale"] == "hi-IN"
         expect(page.get_by_role("heading", name=hindi["display_text"], exact=True)).to_be_visible()
         expect(page.locator(".turn-log").get_by_text("हिन्दी", exact=True)).to_have_attribute("translate", "no")
+        expect(button("हाँ")).to_have_count(0)
+        page.get_by_role("textbox", name="Your answer").fill("आय प्रमाण पत्र चाहिए")
         with page.expect_response(wait_turn) as confirmed:
-            button("हाँ").click()
+            button("Send answer").click()
         assert confirmed.value.json()["changed_fields"]["service"]["confirmed"]
         with page.expect_response(wait_turn) as switched:
             page.get_by_role("combobox").select_option("ta-IN")
@@ -192,7 +237,7 @@ def main(url, report_path):
         expect(page.get_by_text("Still needed", exact=True).first).to_be_visible()
         assert not button("Approve and create PDFs").count()
         button("Continue application").click()
-        for answer in ("yes", "yes", "My name is Asha Udaharan", "For a scholarship",
+        for answer in ("I need an income certificate", "I live in Burari", "My name is Asha Udaharan", "For a scholarship",
                        "House 7 Lane 2 Burari Delhi", "Myself", "Tailoring"):
             say(answer)
         button("Try sample audio").click()
@@ -321,6 +366,8 @@ def main(url, report_path):
         assert not errors, errors
         evidence["checks"].append("Confirmed deletion closed the private session. No uncaught page errors.")
         ctx.close()
+        official_sources_check(browser, url)
+        evidence["checks"].append("Selected a service and area in Hindi, read cited guidance for three document questions, then resumed the application.")
         language_recovery_check(browser, url)
         evidence["checks"].append("Resumed an English detection, selected Hindi in one text turn, then switched the same partly completed draft to Tamil.")
         permission_checks(browser, url, cfg)

@@ -129,3 +129,9 @@ blockquote{margin:14px 0;border-left:3px solid #b5c79c;background:#f0f4e8;paddin
 .modal{padding:17px}.modal-head h2{font-size:21px}.choices button{min-height:32px}footer{font-size:10.5px;padding:20px 0}.compose-box input{font-size:16px}}
 @media(max-width:355px){.head-inner,.shell{width:calc(100% - 24px)}.private-session{font-size:0;gap:0;padding:7px}.wave i{flex-basis:1.5px}.voice-top{padding-left:14px;padding-right:14px}.voice-core h2{font-size:22px}}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+.rule-sources{max-width:100%;font-size:.85rem;line-height:1.5;margin:.4rem 0;text-align:start}
+.rule-sources summary{cursor:pointer;text-decoration:underline;text-underline-offset:.18em}
+.rule-sources ul{margin:.5rem 0;padding:.75rem 1rem;list-style:none;background:#f7f9f2;color:#293f35;border-radius:.5rem;overflow-wrap:anywhere}
+.rule-sources li+li{border-top:1px solid #d5dfcf;margin-top:.75rem;padding-top:.75rem}
+.rule-sources a{color:#205240;text-decoration:underline}
+.rule-sources blockquote{margin:.45rem 0;font-size:inherit}

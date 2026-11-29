@@ -24,34 +24,42 @@ from app.storage import StaleRevision, lock_session
 
 def _review_payload(session: DemoSession) -> dict[str, Any]:
     workflow = load_workflow(session.service_id, session.jurisdiction_id)
-    missing = [key for key, spec in workflow.demo_fields.items()
+    service = session.fields.get("service", {})
+    area = session.fields.get("jurisdiction", {})
+    service_id = service.get("value") if service.get("confirmed") else None
+    jurisdiction_id = area.get("value") if service_id and area.get("confirmed") else None
+    routed = bool(service_id and jurisdiction_id)
+    # The workflow's form, checklist and sources apply only once the citizen has identified the route.
+    relevant = {key: spec for key, spec in workflow.demo_fields.items()
+                if routed or key in session.fields or key == "service" or (key == "jurisdiction" and service_id)}
+    missing = [key for key, spec in relevant.items()
                if spec.required and not session.fields.get(key, {}).get("confirmed")]
     if not session.locale:
         missing.insert(0, "locale")
-    mapping = {key: spec.model_dump(mode="json", include={"section", "target", "role", "source", "label"})
-               for key, spec in workflow.demo_fields.items()}
+    mapping_keys = {"section", "target", "role", "source", "label"} if routed else {"label", "role"}
+    mapping = {key: spec.model_dump(mode="json", include=mapping_keys) for key, spec in relevant.items()}
     sections = list(dict.fromkeys(mapping[key]["section"] for key in mapping
-                                 if session.fields.get(key, {}).get("origin") == "example_profile"))
+                                 if routed and session.fields.get(key, {}).get("origin") == "example_profile"))
     checklist = []
-    for item in workflow.checklist:
+    for item in workflow.checklist if routed else []:
         entry = session.fields.get(item.availability_field, {})
         checklist.append({**item.model_dump(mode="json"), "availability": entry.get("value", "UNKNOWN"),
                           "confirmed": entry.get("confirmed", False)})
     return {
         "fields": deepcopy(session.fields),
         "locale": session.locale,
-        "service_id": workflow.service_id,
-        "jurisdiction_id": workflow.jurisdiction_id,
+        "service_id": service_id,
+        "jurisdiction_id": jurisdiction_id,
         "checklist": checklist,
-        "complete": not missing,
+        "complete": routed and not missing,
         "missing_fields": missing,
         "field_mapping": mapping,
         "field_order": list(mapping),
         "example_profile_sections": sections,
-        "sources": {key: src.model_dump(mode="json") for key, src in workflow.sources.items()},
-        "source_version": workflow.source_version,
-        "config_version": workflow.version,
-        "config_hash": workflow.config_hash,
+        "sources": {key: src.model_dump(mode="json") for key, src in workflow.sources.items()} if routed else {},
+        "source_version": workflow.source_version if routed else None,
+        "config_version": workflow.version if routed else None,
+        "config_hash": workflow.config_hash if routed else None,
     }
 
 
@@ -65,6 +73,11 @@ def _snapshot_hash(session: DemoSession, payload: dict[str, Any]) -> str:
         content, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False,
     )
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def approval_question(locale: str | None) -> str:
+    return localized(locale, "क्या आप इस डेमो मसौदे को मंज़ूरी देते हैं?", "Do you approve this demo draft?",
+                     "இந்த விண்ணப்ப வரைவுக்கு ஒப்புதல் அளிக்கிறீர்களா?")
 
 
 def review_summary(payload: dict) -> str:
@@ -89,8 +102,7 @@ def review_summary(payload: dict) -> str:
                            "மாதிரி விவரங்களிலிருந்து நிரப்பிய பகுதிகள்")
         lines.append(f"{prefix} — {', '.join(imported)}.")
     if payload["complete"]:
-        lines.append(localized(locale, "क्या आप इस डेमो मसौदे को मंज़ूरी देते हैं?", "Do you approve this demo draft?",
-                               "இந்த விண்ணப்ப வரைவுக்கு ஒப்புதல் அளிக்கிறீர்களா?"))
+        lines.append(approval_question(locale))
     else:
         pending = [payload["field_mapping"][key]["label"][lang] if key in payload["field_mapping"]
                    else localized(locale, "भाषा", "Language", "மொழி") for key in payload["missing_fields"]]

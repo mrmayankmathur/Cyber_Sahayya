@@ -27,6 +27,63 @@ def collecting(field):
             "previous_question": f"Question about {field}?"}
 
 
+@pytest.mark.parametrize("utterance", [
+    "I live in Burari and I need an income certificate for my daughter's scholarship",
+    "Main Burari se hoon, mujhe beti ki scholarship ke liye aay praman patra banwana hai",
+    "मैं बुराड़ी में रहती हूँ। मुझे बेटी की छात्रवृत्ति के लिए आय प्रमाण पत्र चाहिए।",
+    "நான் புராரியில் வசிக்கிறேன், எனக்கு வருமானச் சான்றிதழ் வேண்டும்",
+    "Income certificate, Burari",
+])
+def test_service_and_residence_in_one_turn(workflow, utterance):
+    plan = plan_turn(workflow, {}, collecting("service"), "hi-IN", utterance)
+    assert {key: value["value"] for key, value in plan.fields.items()} == {
+        "service": workflow.service_id, "jurisdiction": workflow.jurisdiction_id,
+    }
+    assert plan.context["field"] == "applicant_name"
+
+
+@pytest.mark.parametrize("utterance", [
+    "Do I need an income certificate?", "Mujhe domicile certificate chahiye",
+    "I need an income certificate and a domicile certificate", "Scholarship ke liye kuch karna hai",
+])
+def test_unclear_or_unsupported_goals_do_not_assert_a_service(workflow, utterance):
+    plan = plan_turn(workflow, {}, collecting("service"), "hi-IN", utterance)
+    assert not plan.fields and plan.context["field"] == "service"
+
+
+@pytest.mark.parametrize("utterance", [
+    "North Delhi", "Dwarka", "Burari or Rohini", "Burari nahi, Rohini", "I do not live in Burari",
+    "My daughter studies in Burari", "मेरी बेटी बुराड़ी में रहती है", "I live in Burari, Punjab",
+])
+def test_unresolved_locality_never_selects_the_demo_area(workflow, utterance):
+    fields = {"service": {"value": workflow.service_id, "confirmed": True, "type": "text"}}
+    plan = plan_turn(workflow, fields, collecting("jurisdiction"), "hi-IN", utterance)
+    assert not plan.fields and plan.context["field"] == "jurisdiction"
+
+
+def test_legacy_leading_question_cannot_route_on_yes(workflow):
+    context = {"phase": "COLLECT", "field": "service", "awaiting_confirmation": "service",
+               "previous_question": "Do you want an income certificate?"}
+    plan = plan_turn(workflow, {}, context, "en-IN", "yes")
+    assert plan.fields == {} and plan.context["awaiting_confirmation"] is None
+    assert plan.text == "What would you like help with?"
+
+
+@pytest.mark.parametrize(("utterance", "field"), [
+    ("Burari nahi, Rohini", "jurisdiction"),
+    ("मैं बुराड़ी में नहीं रहती, मैं नोएडा में रहती हूँ", "jurisdiction"),
+    ("I live in Noida, not Burari", "jurisdiction"),
+    ("Main Burari mein nahi, Noida mein rehti hoon", "jurisdiction"),
+    ("Mujhe aay praman patra nahi, domicile certificate chahiye", "service"),
+])
+def test_negated_previous_scope_reopens_routing_instead_of_writing_a_name(workflow, utterance, field):
+    fields = plan_turn(workflow, {}, collecting("service"), "en-IN", "Income certificate, Burari").fields
+    edit = plan_turn(workflow, fields, collecting("applicant_name"), "hi-IN", utterance)
+    assert set(edit.fields) == {field} and edit.fields[field]["confirmed"] is False
+    assert edit.context["field"] == field and edit.context["awaiting_confirmation"] is None
+    assert not plan_turn(workflow, fields | edit.fields, edit.context, "hi-IN", "haan").fields
+
+
 def test_controls_keep_the_pending_field_and_do_not_edit(workflow):
     pending = collecting("last_month_income_inr")
     fields = {}
@@ -58,7 +115,34 @@ def test_controls_keep_the_pending_field_and_do_not_edit(workflow):
 def test_ambiguous_or_unrelated_facts_do_not_fill_fields(workflow, utterance, field):
     result = plan_turn(workflow, {}, collecting(field), "en-IN", utterance)
     assert not result.fields
-    assert result.action == "clarify"
+    assert result.action == ("unanswered_question" if utterance == "Aaj mausam kaisa hai" else "clarify")
+
+
+@pytest.mark.parametrize(("field", "utterance"), [
+    ("last_month_income_inr", "क्या 20000 रुपये की आय पर अधिकारी के हस्ताक्षर चाहिए"),
+    ("purpose", "क्या हस्ताक्षर करवाने के लिए जाना होगा"),
+    ("applicant_name", "mera naam kya likhna hai"),
+    ("last_month_income_inr", "If I earn 20000 may I apply"),
+    ("purpose", "Should I go to an office for a scholarship"),
+    ("applicant_name", "இதற்கு என் பெயர் தேவையா"),
+    ("income_owner", "இதைச் செய்ய நான் போகணுமா"),
+    ("document_availability", "Can you change my document to available if I find it later?"),
+])
+def test_informational_questions_preserve_every_field_and_pending_prompt(workflow, field, utterance):
+    fields = {"applicant_name": {"type": "text", "value": "Asha Udaharan", "confirmed": True}}
+    context = collecting(field)
+    suggestion = {"intent": "propose_field", "field": field, "value": 20000, "evidence": "20000"}
+    plan = plan_turn(workflow, fields, context, "hi-IN", utterance, suggestion)
+    assert not plan.fields and plan.context == context and plan.action == "unanswered_question"
+    assert not plan_turn(workflow, {}, {}, "hi-IN", utterance).fields
+
+
+def test_polite_actions_can_review_and_replace_fields(workflow):
+    fields = {"last_month_income_inr": {"type": "integer", "value": 10000, "confirmed": True}}
+    context = collecting("income_period")
+    assert plan_turn(workflow, fields, context, "en-IN", "Could you show me my summary?").action == "review"
+    changed = plan_turn(workflow, fields, context, "en-IN", "Can you change my income to 20000?")
+    assert changed.fields["last_month_income_inr"]["value"] == 20000 and changed.action == "corrected"
 
 
 def test_rejected_or_edited_field_retains_value_but_needs_confirmation(workflow):

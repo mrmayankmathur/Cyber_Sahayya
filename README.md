@@ -53,7 +53,7 @@ Every call after session creation takes `Authorization: Bearer <secret>`. All re
 
 ### Text and audio turns
 
-Choose Hindi, Tamil or English, confirm the service and jurisdiction, then answer one question at a time. A typical correction request looks like this. Replace the example revision with the value returned by your last turn.
+Choose Hindi, Tamil or English and describe what you need. For an income certificate the assistant asks where you live, so it can select the applicable workflow. You can also name the service and locality together. The current application demo covers Burari. This correction example uses the revision returned by the preceding turn.
 
 ```json
 {
@@ -68,6 +68,14 @@ The reply includes `transcript`, `system_action`, a `changed_fields` patch, `rev
 `Phir bolo`, `samjhao`, `pause`, `jaari rakho`, `switch to English` and `review karo` are supported. Choosing `use example profile` explicitly fills the example's available name and address, identifies their form sections, and leaves the imported fields awaiting confirmation.
 
 For audio, send multipart form fields `turn_id`, `expected_revision`, optional `snapshot_hash`, and a single `audio` file up to 8 MiB. A labelled example also supplies its `sample_id`. The backend checks the bytes against that sample's SHA-256. Each actual recording has one STT dispatch, including concurrent retries. Silence or an unclear recording returns 422. A temporary provider failure can be retried once for TTS or Gemini. The reply's `speech_meta` identifies the chosen adapters and spoken locale.
+
+### Offline answers about rules
+
+During intake or review, ask “Salary slip nahi hai”, “Kya officer se attest karana hai?” or “Kya mere client ka WhatsApp message proof chalega?” The same voice-turn endpoint returns a `rule_answer` with a localized reply. Open **Official sources** under the answer to see the excerpt, section, link and date checked. The `knowledge` object includes the corpus version and evidence status.
+
+BM25 searches locally packaged, reviewed passages for the selected service and the locality or its parent jurisdictions. The corpus includes the Delhi order of 26 November 2015 and the e-District guideline on original documents. A rule question preserves the pending form question, fields, review and approval. Workflow requirements come from the service registry. [Official excerpts](backend/fixtures/official_excerpts.v1.yaml) · [Workflow registry](backend/fixtures/registry.v2.yaml)
+
+Run `./scripts/test-offline.sh` to test the backend with PostgreSQL 16. After preparing the Docker images, the script starts PostgreSQL and pytest with `--network none` and shares a Unix socket between them. It removes the temporary containers and socket volume on exit.
 
 ### Retry and privacy
 

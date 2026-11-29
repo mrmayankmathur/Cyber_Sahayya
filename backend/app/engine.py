@@ -13,11 +13,12 @@ from sqlalchemy.orm import Session
 from app import local_speech, providers
 from app.artifacts import render_artifacts
 from app.database import SessionLocal
-from app.dialogue import language_turn, plan_turn, recognition_locale
+from app.dialogue import direct_request, language_turn, plan_turn, recognition_locale, refreshed_intake_context
+from app.knowledge import RuleAnswer, answer_rule_question
 from app.spoken import tts_text
 from app.models import ApplicationStatus, Approval, ArtifactKind, DemoSession, DraftArtifact, ReviewSnapshot, VoiceTurn
 from app.registry import load_workflow
-from app.review import approve_review, current_progress, prepare_review, review_result, store_pdfs
+from app.review import approval_question, approve_review, current_progress, prepare_review, review_result, store_pdfs
 from app.storage import (
     FieldValue, SessionBusy, SessionUnavailable, StaleRevision, apply_fields, create_session, hash_secret, lock_session,
 )
@@ -49,7 +50,19 @@ def start() -> dict:
 
 def state(secret: str) -> DemoSession:
     with SessionLocal() as db:
-        return _citizen(db, secret)
+        row = _citizen(db, secret)
+        # Project neutral prompts for sessions opened before the intake change.
+        # Reading the session must not advance its revision or change its pending turn.
+        db.expunge(row)
+    context = refreshed_intake_context(load_workflow(row.service_id, row.jurisdiction_id),
+                                       row.fields, row.pending_context, row.locale)
+    if context:
+        row.pending_context = context
+    row.service_id = _declared(row.fields, "service")
+    row.jurisdiction_id = _declared(row.fields, "jurisdiction") if row.service_id else None
+    if not row.jurisdiction_id:
+        row.config_hash = None
+    return row
 
 
 def remove(secret: str, confirmed: bool) -> None:
@@ -211,21 +224,33 @@ def _recognize(turn, locale, key, digest, observed):
     return receipt
 
 
+def _guidance(fields, text, locale):
+    # Old sessions may contain default route IDs. Guidance uses only the citizen's choices.
+    return answer_rule_question(direct_request(text), service=_declared(fields, "service"),
+                                jurisdiction=_declared(fields, "jurisdiction"), locale=locale)
+
+
+def _opening_intake(workflow, fields, context, locale, text):
+    if _guidance(fields, text, locale) is not None:
+        return None
+    intake = plan_turn(workflow, fields, context, locale, text)
+    return intake if {"service", "jurisdiction", "last_month_income_inr"}.intersection(intake.fields) else None
+
+
 def _interpret(workflow, fields, context, locale, text, recording, detected):
     if not locale:
         plan, speech_locale = language_turn(workflow, fields, context, text, recording=recording, detected=detected)
-        # Keep volunteered income through the initial language question. Discard a
-        # tentative transcription when the citizen rejects that detected language.
-        opening = context.get("opening_income_statement")
+        # Keep a volunteered goal or income across the first language prompt.
+        opening = context.get("opening_statement") or context.get("opening_income_statement")
         if plan.locale and opening and context.get("detected_locale") in (None, plan.locale):
-            income = plan_turn(workflow, fields, plan.context, plan.locale, opening)
-            if "last_month_income_inr" in income.fields:
-                plan = income
+            plan = _opening_intake(workflow, fields, plan.context, plan.locale, opening) or plan
         elif not plan.locale and (plan.action == "confirm_language" or (not recording and not context.get("detected_locale"))):
-            income = plan_turn(workflow, fields, {}, speech_locale, text)
-            if "last_month_income_inr" in income.fields:
-                plan = replace(plan, context={**plan.context, "opening_income_statement": text})
+            if _opening_intake(workflow, fields, {}, speech_locale, text):
+                plan = replace(plan, context={**plan.context, "opening_statement": text})
         return plan, speech_locale, "deterministic"
+    knowledge = _guidance(fields, text, locale)
+    if knowledge is not None:
+        return knowledge, locale, "deterministic"
     plan = plan_turn(workflow, fields, context, locale, text)
     path = "deterministic"
     if plan.action == "clarify":
@@ -234,6 +259,31 @@ def _interpret(workflow, fields, context, locale, text, recording, detected):
         if proposed is not None:
             plan = plan_turn(workflow, fields, context, locale, text, proposed)
     return plan, plan.locale or locale or "hi-IN", path
+
+
+def _declared(fields: dict, name: str) -> str | None:
+    field = fields.get(name, {})
+    return field.get("value") if field.get("confirmed") else None
+
+
+def _apply_plan(db, row, workflow, plan, turn):
+    previous_phase = row.pending_context.get("phase")
+    changed = apply_fields(row, workflow, FIELDS.validate_python(plan.fields), plan.locale)
+    action, reply, extra = plan.action, plan.text, {}
+    if action == "approve":
+        if not turn.body.snapshot_hash:
+            raise StaleRevision("Supply the hash of the final review to approve it")
+        extra["approval"] = _approve(db, row, turn.body.expected_revision, turn.body.snapshot_hash)
+    elif action == "review" or (plan.context.get("phase") == "AWAIT_REVIEW"
+                                and (changed or previous_phase != "AWAIT_REVIEW")):
+        action = "review"
+        snap = prepare_review(db, row.session_id, row.revision)
+        review = review_result(snap.revision, snap.snapshot_hash, snap.payload)
+        reply = review["display_text"]
+        extra.update(snapshot_hash=snap.snapshot_hash, complete=review["complete"])
+    else:
+        row.pending_context = plan.context
+    return action, reply, changed, extra
 
 
 def voice_turn(secret: str, turn: IncomingTurn) -> dict:
@@ -268,7 +318,7 @@ def voice_turn(secret: str, turn: IncomingTurn) -> dict:
         if recognized["observed_at"] != observed_at.isoformat():
             raise StaleRevision("The question changed while this recording was being processed.")
         text = recognized["text"]
-    plan, speech_locale, llm_path = _interpret(
+    outcome, speech_locale, llm_path = _interpret(
         workflow, fields, context, locale, text, recording, recognized["detected"] if recording else None,
     )
 
@@ -278,22 +328,20 @@ def voice_turn(secret: str, turn: IncomingTurn) -> dict:
             return previous
         if row.session_id != identity or row.updated_at != observed_at:
             raise StaleRevision("The pending question changed. Read the current session before retrying.")
-        changed = apply_fields(row, workflow, FIELDS.validate_python(plan.fields), plan.locale)
-        action, reply, extra = plan.action, plan.text, {}
-        if action == "approve":
-            if not turn.body.snapshot_hash:
-                raise StaleRevision("Supply the hash of the final review to approve it")
-            extra["approval"] = _approve(db, row, turn.body.expected_revision, turn.body.snapshot_hash)
-        elif action == "review" or (plan.context.get("phase") == "AWAIT_REVIEW"
-                                    and (changed or context.get("phase") != "AWAIT_REVIEW")):
-            # The final answer and its spoken summary refer to the same committed revision.
-            action = "review"
-            snap = prepare_review(db, row.session_id, row.revision)
-            review = review_result(snap.revision, snap.snapshot_hash, snap.payload)
-            reply = review["display_text"]
-            extra.update(snapshot_hash=snap.snapshot_hash, complete=review["complete"])
+        if isinstance(outcome, RuleAnswer):
+            # The receipt is replayable. Guidance cannot enter the application mutation path.
+            action, reply, changed = "rule_answer", outcome.text, {}
+            extra = {"knowledge": outcome.model_dump(mode="json")}
+            if (row.status == ApplicationStatus.READY_FOR_REVIEW and context.get("phase") == "REVIEW"
+                    and context.get("awaiting_confirmation") == "final_approval"):
+                reply += " " + approval_question(locale)
+            elif (outcome.status != "needs_context" and context.get("phase") == "COLLECT"
+                  and context.get("previous_question")):
+                reply += " " + context["previous_question"]
+        elif outcome.action == "unanswered_question":
+            action, reply, changed, extra = outcome.action, outcome.text, {}, {}
         else:
-            row.pending_context = plan.context
+            action, reply, changed, extra = _apply_plan(db, row, workflow, outcome, turn)
         spoken = tts_text(reply, speech_locale)
         output_path = providers.tts_path(speech_locale)
         stored = {"transcript": text, "system_action": action, "changed_fields": changed,

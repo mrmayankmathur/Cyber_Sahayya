@@ -12,11 +12,17 @@ export type Approval = { revision: number; approval_id: string; artifacts: Recor
 export type Sample = { id: string; label: string; locale: Locale; url: string; transcript?: string };
 export type VoiceConfig = { external_audio: boolean; stt_path: string; tts_path: string;
   locales: {code: Locale;label: string;stt_path?: string;tts_path?: string}[]; samples: Sample[] };
+export type RuleAnswer = {
+  status: "supported" | "unverified" | "unresolved" | "needs_context";
+  text: string; corpus_version: string;
+  citations: { id: string; source_title: string; source_url: string; section: string;
+    excerpt: string; checked_on: string; effective_date: string | null }[];
+};
 export type Turn = {
   transcript: string; system_action: string; changed_fields: Record<string, Field>; revision: number;
   display_text: string; tts_text: string; locale: Locale | null; audio: { url: string; media_type: string } | null;
   speech_meta?: { stt_path?: string; llm_path?: string; tts_path?: string; speech_locale?: Locale };
-  review?: Review; approval?: Approval;
+  review?: Review; approval?: Approval; knowledge?: RuleAnswer;
 };
 export class ApiError extends Error {
   constructor(message: string, public readonly status: number, public readonly speech?: Turn["speech_meta"]) { super(message); }

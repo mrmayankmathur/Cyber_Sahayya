@@ -4,7 +4,10 @@ workflows:
     jurisdiction_id: delhi.north.burari
     district: North Delhi
     subdivision: Burari
-    version: burari-income-demo.v2.2
+    version: burari-income-demo.v2.3
+    intake_aliases:
+      service: [income_certificate, family income certificate, income certificate, certificate of income, income ka certificate, certificate showing my income, आय प्रमाण पत्र, आय प्रमाणपत्र, इनकम सर्टिफिकेट, आय का प्रमाण पत्र, आमदनी का प्रमाण पत्र, कमाई का प्रमाण पत्र, aay praman patra, aay pramaan patra, aay praman patr, aay ka praman patra, aay pramanpatra, kamai ka praman patra, வருமானச் சான்றிதழ், வருமான சான்றிதழ்]
+      jurisdiction: [delhi.north.burari, burari, बुराड़ी, बुरारी, बुराडि, புராரி]
     source_version: delhi-revenue-form-2026-10-14+income-guideline-v1.2
     synthetic_demo: true
     sources:
@@ -30,16 +33,16 @@ workflows:
         role: routing
         source: form
         label: {en: Service, hi: "सेवा", ta: "சேவை"}
-        question: {en: "Do you want to prepare an income certificate application?", hi: "क्या आप आय प्रमाण पत्र का आवेदन तैयार करना चाहते हैं?", ta: "வருமானச் சான்றிதழுக்கு விண்ணப்பிக்க விரும்புகிறீர்களா?"}
-        explanation: {en: "An income certificate records income. This demo prepares a private draft.", hi: "आय प्रमाण पत्र में आय का विवरण होता है। इस डेमो में आपका निजी मसौदा बनेगा।", ta: "இந்தச் சான்றிதழில் வருமானம் பதிவு செய்யப்படுகிறது. இங்கே உங்கள் விண்ணப்ப வரைவு தயாராகும்."}
+        question: {en: "What would you like help with?", hi: "आप क्या करवाना चाहते हैं?", ta: "என்ன உதவி வேண்டும்?"}
+        explanation: {en: "Tell me what you are trying to get done, in your own words.", hi: "आपको कौन सा काम करवाना है? अपने शब्दों में बताइए।", ta: "நீங்கள் செய்ய விரும்பும் வேலையை உங்கள் சொந்த வார்த்தைகளில் சொல்லுங்கள்."}
       jurisdiction:
         section: Revenue district list, row 3
         target: Application jurisdiction (routing only)
         role: routing
         source: jurisdiction
         label: {en: Jurisdiction, hi: "ज़िला और उपखंड", ta: "மாவட்டமும் உட்கோட்டமும்"}
-        question: {en: "Is the application for Burari subdivision in North Delhi?", hi: "क्या आवेदन उत्तरी दिल्ली के बुराड़ी उपखंड के लिए है?", ta: "இந்த விண்ணப்பம் வடக்கு டெல்லியின் புராரி உட்கோட்டத்திற்கானதா?"}
-        explanation: {en: "The demo covers Burari in North district. Please confirm the area for this application.", hi: "यह डेमो उत्तरी दिल्ली के बुराड़ी उपखंड के लिए है। कृपया आवेदन का इलाका पक्का करें।", ta: "இந்தச் சேவை வடக்கு டெல்லியின் புராரி உட்கோட்டத்திற்கு மட்டுமே. உங்கள் விண்ணப்பப் பகுதியை உறுதி செய்யுங்கள்."}
+        question: {en: "Which locality do you live in?", hi: "आप किस इलाके में रहते हैं?", ta: "நீங்கள் எந்தப் பகுதியில் வசிக்கிறீர்கள்?"}
+        explanation: {en: "The application depends on your residential area. Tell me the name of your locality.", hi: "आवेदन का इलाका आपके निवास से तय होता है। अपने इलाके का नाम बताइए।", ta: "விண்ணப்பப் பகுதி உங்கள் வசிப்பிடத்தைப் பொறுத்தது. உங்கள் பகுதியின் பெயரைச் சொல்லுங்கள்."}
       applicant_name:
         section: "3. Name of beneficiary"
         target: Page 1, beneficiary name

@@ -3,8 +3,8 @@ import "@fontsource-variable/dm-sans/wght.css";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Nagrik Saathi · Income certificate",
-  description: "Prepare your Burari income-certificate draft in your own words.",
+  title: "Nagrik Saathi",
+  description: "Describe the government service you need in your own words.",
 };
 export const viewport: Viewport = { width: "device-width", initialScale: 1, themeColor: "#f8f8f4" };
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {

@@ -16,8 +16,6 @@ from app.registry import load_workflow
 
 
 SESSION_TTL = timedelta(hours=24)
-SERVICE_ID = "income_certificate"
-JURISDICTION_ID = "delhi.north.burari"
 
 
 class StorageInput(BaseModel):
@@ -88,13 +86,9 @@ def hash_secret(secret: str) -> bytes:
 
 
 def create_session(db: Session) -> tuple[DemoSession, str]:
-    workflow = load_workflow(SERVICE_ID, JURISDICTION_ID)
     secret = secrets.token_urlsafe(32)
     session = DemoSession(
         token_hash=hash_secret(secret),
-        service_id=workflow.service_id,
-        jurisdiction_id=workflow.jurisdiction_id,
-        config_hash=workflow.config_hash,
         pending_context={"phase": "select_locale", "previous_question": None, "awaiting_confirmation": None},
         expires_at=datetime.now(UTC) + SESSION_TTL,
     )
@@ -161,9 +155,17 @@ def apply_fields(session, workflow, patch: dict[str, FieldValue], locale: str | 
         value = field.model_dump(exclude_none=True)
         if session.fields.get(name) != value:
             changed[name] = value
-    config_hash = workflow.config_hash
+    fields = {**session.fields, **changed}
+    for key, supported in (("service", workflow.service_id), ("jurisdiction", workflow.jurisdiction_id)):
+        if key in changed and changed[key]["value"] != supported:
+            raise ValueError(f"Unsupported {key} for this workflow")
+    service_id = workflow.service_id if fields.get("service", {}).get("confirmed") else None
+    jurisdiction_id = workflow.jurisdiction_id if service_id and fields.get("jurisdiction", {}).get("confirmed") else None
+    config_hash = workflow.config_hash if service_id and jurisdiction_id else None
+    session.service_id = service_id
+    session.jurisdiction_id = jurisdiction_id
     if changed or locale != session.locale or config_hash != session.config_hash:
-        session.fields = {**session.fields, **changed}
+        session.fields = fields
         session.locale = locale
         session.config_hash = config_hash
         session.revision += 1

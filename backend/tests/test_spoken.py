@@ -77,7 +77,7 @@ def test_single_yes_no_confirmation():
 
 def test_tamil_full_text_flow_and_correction(workflow):
     context, fields, locale = {}, {}, None
-    for utterance in ("Tamil", "ஆம்", "ஆம்", "என் பெயர் கமலா தேவி",
+    for utterance in ("Tamil", "வருமானச் சான்றிதழ் வேண்டும்", "புராரியில் வசிக்கிறேன்", "என் பெயர் கமலா தேவி",
                       "மகளின் கல்வி உதவித்தொகைக்காக", "என் முகவரி எண் 7, புராரி தெரு",
                       "என்னுடைய வருமானம்", "தையல்",
                       "கடந்த மாதம் பதினெட்டு ஆயிரம் ரூபாய் சம்பாதித்தேன்",

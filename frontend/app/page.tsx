@@ -9,6 +9,7 @@ import {
 import { groups, labels, formatValue, type Locale } from "../lib/api";
 import { downloadBlob } from "../lib/telemetry";
 import { useWorkspace } from "../lib/use-workspace";
+import { RuleSources } from "./rule-sources";
 
 const languages: Record<Locale, string> = { "hi-IN":"हिन्दी", "en-IN":"English", "ta-IN":"தமிழ்" };
 const groupIcons = [Landmark,UserRound,Wallet,ClipboardCheck];
@@ -46,8 +47,12 @@ export default function Home(){
   const last=entries.at(-1);
   const summary=[...entries].reverse().find(e=>e.result.system_action==="review"&&e.result.revision===app.review?.revision);
   const fields=state?.fields??{};
-  const confirmed=Object.values(fields).filter(f=>f.confirmed).length;
-  const fieldTotal=groups.reduce((n,g)=>n+g.keys.length,0);
+  const serviceChosen=fields.service?.confirmed===true;
+  const routed=serviceChosen && fields.jurisdiction?.confirmed===true;
+  const visibleGroups=routed ? groups : [{...groups[0],keys:serviceChosen?groups[0].keys:["service"]}];
+  const visibleKeys=visibleGroups.flatMap(g=>g.keys);
+  const confirmed=visibleKeys.filter(k=>fields[k]?.confirmed).length;
+  const fieldTotal=visibleKeys.length;
   const disable=app.busy||app.listening||app.micPending||!state||app.ended;
   const lang=state?.locale ?? null;
   const clip=config?.samples.find(c=>c.id===sampleId) ?? config?.samples.find(c=>c.locale===lang) ?? config?.samples[0];
@@ -58,7 +63,8 @@ export default function Home(){
   const showYesNo=Boolean(lang && context?.phase!=="REVIEW" && (context?.awaiting_confirmation || context?.phase==="AWAIT_REVIEW"));
   const reviewShown=app.review?.revision===state?.revision && (context?.phase==="REVIEW" || context?.phase==="PARTIAL_REVIEW");
   const currentReply=last?.result.revision===state?.revision && last?.result.locale===lang ? last?.result.display_text : undefined;
-  const prompt=(reviewShown && app.review?.display_text) || (!lang && context?.previous_question) || currentReply
+  const ruleReply=currentReply && last?.result.knowledge;
+  const prompt=(ruleReply && currentReply) || (reviewShown && app.review?.display_text) || (!lang && context?.previous_question) || currentReply
     || context?.previous_question || t("Which language would you like to use?", "आप किस भाषा में बात करना चाहेंगे?", "எந்த மொழியில் பேச விரும்புகிறீர்கள்?");
   useEffect(()=>{ if(!app.listening) return; const start=performance.now();setSeconds(0);
     const timer=window.setInterval(()=>setSeconds(Math.min(25,Math.floor((performance.now()-start)/1000))),120);
@@ -102,9 +108,10 @@ export default function Home(){
       <button className="help-btn" aria-label={t("Session help","सत्र सहायता","அமர்வு உதவி")} onClick={()=>setSheet("help")}><CircleHelp size={19}/></button></div>
     </div></header>
     <main className="shell">
-      <div className="intro"><div className="service-kicker"><Landmark size={15} strokeWidth={1.8}/>{t("Delhi Revenue","दिल्ली राजस्व","டெல்லி வருவாய்த்துறை")}</div>
-        <h1>{t("Income certificate","आय प्रमाण पत्र","வருமானச் சான்றிதழ்")}</h1>
-        <div className="location"><MapPin size={15}/>{t("Burari, North Delhi","बुराड़ी, उत्तर दिल्ली","புராரி, வடக்கு டெல்லி")}<span className="meta-divider"/><span className="demo-tag">{t("Demo draft","डेमो ड्राफ्ट","மாதிரி வரைவு")}</span></div>
+      <div className="intro">
+        {routed&&<div className="service-kicker"><Landmark size={15} strokeWidth={1.8}/>{t("Delhi Revenue","दिल्ली राजस्व","டெல்லி வருவாய்த்துறை")}</div>}
+        <h1>{serviceChosen?formatValue(fields.service,lang):t("Citizen services","नागरिक सेवाएँ","குடிமக்கள் சேவைகள்")}</h1>
+        <div className="location">{routed&&<><MapPin size={15}/>{formatValue(fields.jurisdiction,lang)}<span className="meta-divider"/></>}<span className="demo-tag">{t("Demo draft","डेमो ड्राफ्ट","மாதிரி வரைவு")}</span></div>
       </div>
       {app.ended ? <section className="panel ended"><ShieldCheck/><h2>{t("Session closed","सत्र बंद है","அமர்வு முடிந்தது")}</h2><button className="solid" onClick={app.restart}>{t("Start a fresh session","नया सत्र शुरू करें","புதிய அமர்வு")}</button></section> :
       <div className="work-grid"><div className="main-col">
@@ -116,6 +123,7 @@ export default function Home(){
           <div className="voice-core">
             <div className="status" role="status"><span className={"status-dot "+(app.listening?"live":"")}/>{status}{app.listening?" · 0:"+String(seconds).padStart(2,"0"):""}</div>
             <h2 className={prompt.length>180?"long-prompt":""} translate="no">{prompt}</h2>
+            {ruleReply && <RuleSources answer={ruleReply} t={t}/>}
             {!lang && <div className="language-choices" translate="no" role="group" aria-label={t("Choose your language","अपनी भाषा चुनें","உங்கள் மொழியைத் தேர்ந்தெடுக்கவும்")}>
               {Object.entries(languages).map(([code,label])=>
                 <button key={code} lang={code} disabled={disable} onClick={()=>choose(code)}>{label}</button>)}
@@ -164,14 +172,15 @@ export default function Home(){
             t("One month","एक महीना","ஒரு மாதம்"), t("One year","एक साल","ஒரு ஆண்டு"),
           ].map(label=><button key={label} disabled={disable} onClick={()=>app.sendText(label,"choice")}>{label}</button>)}
           {lang&&<button disabled={disable} onClick={()=>app.sendText("explain","choice")}><CircleHelp size={13}/>{t("Explain","समझाएँ","விளக்கவும்")}</button>}
-          {lang&&!fields.applicant_name&&<button disabled={disable} onClick={()=>app.sendText("use example profile","choice")}>{t("Use example profile","उदाहरण प्रोफ़ाइल","மாதிரி விவரம்")}</button>}
+          {routed&&lang&&!fields.applicant_name&&<button disabled={disable} onClick={()=>app.sendText("use example profile","choice")}>{t("Use example profile","उदाहरण प्रोफ़ाइल","மாதிரி விவரம்")}</button>}
         </div></section>
         <section ref={transcriptRef} className="panel history"><div role="tablist" className="tabs">
           <button role="tab" aria-selected={log==="transcript"} onClick={()=>setLog("transcript")}><MessageSquare size={16}/>{t("Transcript","बातचीत","உரையாடல்")}</button>
           <button role="tab" aria-selected={log==="details"} onClick={()=>setLog("details")}><ListChecks size={16}/>{t("Saved details","सेव जानकारी","சேமித்த விவரம்")}</button></div>
           <div role="tabpanel">{log==="transcript" ? entries.length ? <ol className="turn-log">{[...entries].reverse().map(e=><li key={e.id}>
             <span className="speaker">{e.input==="sample"?t("Sample recording","नमूना रिकॉर्डिंग","மாதிரி பதிவு"):t("You","आप","நீங்கள்")}</span><p translate="no">{e.result.transcript}</p>
-            <span className="speaker assistant-name">Nagrik Saathi</span><p translate="no" lang={e.result.speech_meta?.speech_locale ?? e.result.locale ?? undefined}>{e.result.display_text}</p></li>)}</ol>:
+            <span className="speaker assistant-name">Nagrik Saathi</span><p translate="no" lang={e.result.speech_meta?.speech_locale ?? e.result.locale ?? undefined}>{e.result.display_text}</p>
+            {e.result.knowledge && <RuleSources answer={e.result.knowledge} t={t}/>}</li>)}</ol>:
             <p className="empty-msg">{t("Your words and the assistant’s replies will appear here.","आपकी बातचीत यहाँ दिखेगी।","உங்கள் உரையாடல் இங்கே தோன்றும்.")}</p>:
             Object.keys(fields).length ? <dl className="detail-list">{Object.entries(fields).map(([k,f])=><div key={k}><dt>{labels[k]?.[index]||k}</dt>
             <dd><span>{formatValue(f,lang)}<small>{f.confirmed?t("Recorded","दर्ज है","பதிவானது"):t("Awaiting confirmation","पुष्टि बाकी","உறுதி நிலுவை")}</small></span>
@@ -182,7 +191,7 @@ export default function Home(){
         <section className="panel progress-panel"><div className="card-heading"><span className="tile-icon"><FileText size={21}/></span><h2>{t("Your application","आपका आवेदन","உங்கள் விண்ணப்பம்")}</h2></div>
           <div className="progress-label"><span>{t("Details recorded","दर्ज जानकारी","பதிவான விவரங்கள்")}</span><b>{confirmed}<em> / {fieldTotal}</em></b></div>
           <progress value={confirmed} max={fieldTotal} aria-label={t("Details recorded","दर्ज जानकारी","பதிவான விவரங்கள்")}/>
-          <ul className="groups">{groups.map((g,i)=>{const Icon=groupIcons[i];const count=g.keys.filter(k=>fields[k]?.confirmed).length;
+          <ul className="groups">{visibleGroups.map((g,i)=>{const Icon=groupIcons[i];const count=g.keys.filter(k=>fields[k]?.confirmed).length;
             const current=g.keys.includes(context?.field||"") || (!state?.locale&&i===0);
             return <li key={g.name[0]} className={count===g.keys.length?"done":current?"current":""}>
               <span className="group-icon">{count===g.keys.length?<Check size={16}/>:<Icon size={16}/>}</span>

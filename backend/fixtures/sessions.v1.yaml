@@ -10,6 +10,8 @@ sessions:
     locale: hi-IN
     revision: 1
     fields:
+      service: &service {type: text, value: income_certificate, confirmed: true}
+      jurisdiction: &area {type: text, value: delhi.north.burari, confirmed: true}
       applicant_name: {type: text, value: "Asha Udaharan", confirmed: true}
       occupation: {type: text, value: silai, confirmed: true}
       last_month_income_inr: {type: integer, value: 15000, confirmed: false}
@@ -39,6 +41,8 @@ sessions:
     locale: hi-IN
     revision: 1
     fields:
+      service: *service
+      jurisdiction: *area
       applicant_name: {type: text, value: "Dev Udaharan", confirmed: true}
     pending_context:
       phase: collecting_occupation

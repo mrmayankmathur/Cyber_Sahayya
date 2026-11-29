@@ -80,11 +80,66 @@ class Citizen:
         return self.client.get(f"/v1/artifacts/{kind}", headers=self.headers)
 
 
+def test_session_discovers_service_then_locality_without_defaulting_either(client):
+    citizen = Citizen(client)
+    assert citizen.state()["service_id"] is None and citizen.state()["jurisdiction_id"] is None
+    review = citizen.review()
+    assert review["missing_fields"] == ["locale", "service"] and not review["payload"]["sources"]
+    opening = citizen.say("Hindi")
+    assert opening["display_text"] == "आप क्या करवाना चाहते हैं?"
+    for answer in ("हाँ", "मुझे पासपोर्ट बनवाना है"):
+        assert citizen.say(answer)["changed_fields"] == {}
+        assert citizen.state()["pending_context"]["field"] == "service"
+    service = citizen.say("मुझे बेटी की छात्रवृत्ति के लिए आय प्रमाण पत्र बनवाना है")
+    assert service["display_text"] == "आप किस इलाके में रहते हैं?"
+    assert citizen.state()["service_id"] == "income_certificate" and citizen.state()["jurisdiction_id"] is None
+    for answer in ("हाँ", "दिल्ली", "मैं द्वारका में रहती हूँ"):
+        assert not citizen.say(answer)["changed_fields"] and citizen.state()["jurisdiction_id"] is None
+    assert citizen.review()["payload"]["config_hash"] is None
+    citizen.say("जारी रखो")
+    citizen.say("मैं बुराड़ी से हूँ")
+    state = citizen.state()
+    assert state["jurisdiction_id"] == "delhi.north.burari" and state["pending_context"]["field"] == "applicant_name"
+    assert citizen.review()["payload"]["config_hash"]
+
+
+def test_first_spoken_goal_and_locality_survive_language_confirmation(client, monkeypatch):
+    from app.providers import Recognition
+
+    citizen = Citizen(client)
+    transcript = "मैं बुराड़ी में रहती हूँ। मुझे आय प्रमाण पत्र चाहिए।"
+    monkeypatch.setattr("app.providers.transcribe", lambda *_: Recognition(transcript, "hi-IN", "test-stt"))
+    first = client.post("/v1/voice-turns", headers=citizen.headers,
+                        data={"turn_id": str(uuid4()), "expected_revision": 0},
+                        files={"audio": ("first.wav", b"synthetic first utterance", "audio/wav")})
+    assert first.is_success and first.json()["system_action"] == "confirm_language"
+    assert not citizen.state()["fields"] and citizen.state()["service_id"] is None
+    accepted = citizen.say("हाँ")
+    assert set(accepted["changed_fields"]) == {"service", "jurisdiction"}
+    assert citizen.state()["pending_context"]["field"] == "applicant_name"
+
+
+def test_old_default_ids_and_suggested_service_are_unselected_on_resume(client, pg_engine):
+    from sqlalchemy import update
+
+    citizen = Citizen(client)
+    with pg_engine.begin() as conn:
+        conn.execute(update(DemoSession).where(DemoSession.session_id == citizen.session_id).values(
+            locale="hi-IN", service_id="income_certificate", jurisdiction_id="delhi.north.burari",
+            pending_context={"phase": "COLLECT", "field": "service", "awaiting_confirmation": "service",
+                             "previous_question": "क्या आप आय प्रमाण पत्र का आवेदन तैयार करना चाहते हैं?"},
+        ))
+    state = citizen.state()
+    assert state["service_id"] is None and state["jurisdiction_id"] is None
+    assert state["pending_context"]["previous_question"] == "आप क्या करवाना चाहते हैं?"
+    assert not citizen.say("हाँ")["changed_fields"] and not citizen.state()["fields"]
+
+
 def test_voice_flow_correction_review_approval_and_deletion(client, pg_engine):
     from pypdf import PdfReader
 
     citizen, other = Citizen(client), Citizen(client)
-    for answer in ("Hindi", "haan", "haan", "Mera naam Asha Udaharan hai",
+    for answer in ("Hindi", "Aay praman patra", "Main Burari se hoon", "Mera naam Asha Udaharan hai",
                    "Beti ki scholarship ke liye", "Gali 5, Burari, Delhi",
                    "Meri khud ki kamai", "Silai"):
         citizen.say(answer)
@@ -231,8 +286,8 @@ def test_opening_recording_keeps_income_only_after_accepting_its_language(client
 def test_partial_review_and_unrelated_input_preserve_fields(client, pg_engine, monkeypatch):
     citizen = Citizen(client)
     citizen.say("Hindi")
-    citizen.say("haan")
-    citizen.say("haan")
+    citizen.say("income certificate")
+    citizen.say("Burari")
     citizen.say("Mera naam Asha Udaharan hai")
     fields = citizen.state()["fields"]
     revision = citizen.revision
@@ -260,7 +315,7 @@ def test_partial_review_and_unrelated_input_preserve_fields(client, pg_engine, m
 
 def test_example_profile_discloses_form_sections_only_after_opt_in(client):
     citizen = Citizen(client)
-    for answer in ("Hindi", "haan", "haan"):
+    for answer in ("Hindi", "आय प्रमाण पत्र", "बुराड़ी"):
         citizen.say(answer)
     fields = citizen.state()["fields"]
     assert "applicant_name" not in fields and "address" not in fields
@@ -423,7 +478,7 @@ def test_late_transcript_cannot_answer_a_changed_question(client, pg_engine, mon
 
 def test_model_can_propose_only_an_unconfirmed_grounded_answer(client, pg_engine, monkeypatch):
     citizen = Citizen(client)
-    for phrase in ("English", "yes", "yes"):
+    for phrase in ("English", "Income certificate", "Burari"):
         citizen.say(phrase)
     calls = []
 
@@ -594,7 +649,7 @@ def test_spoken_language_name_overrides_wrong_detector_and_advances(client, monk
 
     citizen = Citizen(client)
     hints = []
-    answers = iter([("Hindi", "en-IN"), ("हाँ, सही है।", "hi-IN"), ("जी हाँ", "hi-IN")])
+    answers = iter([("Hindi", "en-IN"), ("हाँ, सही है।", "hi-IN"), ("आय प्रमाण पत्र बनवाना है", "hi-IN")])
 
     def recognize(audio, content_type, locale):
         hints.append(locale)
@@ -614,7 +669,7 @@ def test_spoken_language_name_overrides_wrong_detector_and_advances(client, monk
     assert first["transcript"] == "Hindi" and first["locale"] is None
     assert first["system_action"] == "confirm_language" and "हिंदी" in first["tts_text"]
     assert second["system_action"] == "language_selected" and second["locale"] == "hi-IN"
-    assert third["system_action"] == "field_confirmed"
+    assert third["system_action"] == "field_recorded"
     assert citizen.state()["fields"]["service"]["confirmed"]
     assert len({r["display_text"] for r in turns}) == 3
     assert hints == [None, "hi-IN", "hi-IN"]
@@ -664,7 +719,7 @@ def test_named_alternative_to_language_question_beats_english_tag(client, monkey
                          files={"audio": ("correction.wav", b"synthetic", "audio/wav")}).json()
     assert result["system_action"] == "language_selected" and result["locale"] == "hi-IN"
     citizen.revision = result["revision"]
-    assert citizen.say("हाँ")["changed_fields"]["service"]["confirmed"]
+    assert citizen.say("आय प्रमाण पत्र चाहिए")["changed_fields"]["service"]["confirmed"]
 
 
 def test_non_stt_transient_retry_is_bounded(monkeypatch):
@@ -733,6 +788,94 @@ def test_full_review_over_bulbul_limit_preserves_all_words_and_audio(monkeypatch
     with wave.open(BytesIO(providers._bulbul_review_audio(text, "hi-IN"))) as audio:
         assert audio.getnframes() == 256 * len(chunks)
     assert " ".join(chunks) == text
+
+
+def test_spoken_rule_question_before_language_selection_cannot_supply_income(client, monkeypatch):
+    from app.providers import Recognition
+
+    citizen = Citizen(client)
+    question = "₹20000 की आय पर क्या वेतन पर्ची देना ज़रूरी है"
+    monkeypatch.setattr("app.providers.transcribe", lambda *_: Recognition(question, "hi-IN", "test-stt"))
+    first = client.post("/v1/voice-turns", headers=citizen.headers,
+                        data={"turn_id": str(uuid4()), "expected_revision": 0},
+                        files={"audio": ("question.wav", b"synthetic", "audio/wav")})
+    assert first.json()["system_action"] == "confirm_language"
+    assert "opening_statement" not in citizen.state()["pending_context"]
+    citizen.say("हाँ")
+    state = citizen.state()
+    assert state["locale"] == "hi-IN" and state["fields"] == {} and state["service_id"] is None
+
+
+def test_offline_rules_need_citizen_scoped_service_and_area(client, monkeypatch):
+    citizen = Citizen(client)
+    citizen.say("Hindi")
+    monkeypatch.setattr("app.providers.propose", lambda *_: pytest.fail("Rule question reached Gemini"))
+    for next_answer in ("Aay praman patra", "Burari"):
+        before = citizen.state()
+        answer = citizen.say("Salary slip nahi hai")["knowledge"]
+        assert answer["status"] == "needs_context" and not answer["citations"]
+        assert citizen.state() == before
+        citizen.say(next_answer)
+    assert citizen.say("Salary slip nahi hai")["knowledge"]["status"] == "supported"
+    assert citizen.say("Could you change my document availability?")["system_action"] == "request_edit"
+
+
+def test_offline_rules_leave_document_question_review_and_approval_intact(client, pg_engine, monkeypatch):
+    citizen = Citizen(client)
+    for message in ("Hindi", "Aay praman patra", "Main Burari se hoon", "Mera naam Asha Udaharan hai",
+                    "Beti ki scholarship ke liye", "Gali 5, Burari, Delhi", "Meri khud ki kamai", "Silai",
+                    "Pichhle mahine pandrah hazaar kamaye", "har mahine", "ek lakh bees hazaar"):
+        citizen.say(message)
+    monkeypatch.setattr("app.providers.propose", lambda *_: pytest.fail("Rule question reached Gemini"))
+    before = citizen.state()
+    assert before["pending_context"]["field"] == "document_availability"
+    progress = client.get("/v1/review", headers=citizen.headers).json()
+    with pg_engine.connect() as db:
+        updated_at = db.scalar(select(DemoSession.updated_at).where(DemoSession.session_id == citizen.session_id))
+    cases = [
+        ("Salary slip nahi hai", "supported", "delhi-income-family-proof"),
+        ("Kya officer se attest karana hai?", "supported", "delhi-income-self-attestation"),
+        ("Kya mere client ka WhatsApp message proof chalega?", "unverified", "delhi-income-family-proof"),
+    ]
+    for question, status, passage in cases:
+        request = citizen.request(question)
+        first = citizen.post(request)
+        assert first.status_code == 200, first.text
+        turn = first.json()
+        assert turn["system_action"] == "rule_answer" and turn["changed_fields"] == {}
+        assert turn["revision"] == citizen.revision and "https://" not in turn["tts_text"]
+        answer = turn["knowledge"]
+        assert answer["status"] == status and answer["corpus_version"]
+        assert turn["display_text"].startswith(answer["text"])
+        assert turn["display_text"].endswith(before["pending_context"]["previous_question"])
+        assert passage in {c["id"] for c in answer["citations"]}
+        for c in answer["citations"]:
+            assert c["service"] == "income_certificate" and c["scope"] == "delhi"
+            assert c["excerpt"] and c["section"] and c["source_url"].startswith("https://")
+        if status == "unverified":
+            assert "Yeh alternative verify nahi hua." in turn["display_text"]
+        assert citizen.post(request).json() == turn
+        assert citizen.post({**request, "text": "pata nahi"}).status_code == 409
+        assert citizen.state() == before
+    with pg_engine.connect() as db:
+        assert updated_at == db.scalar(select(DemoSession.updated_at).where(DemoSession.session_id == citizen.session_id))
+    assert progress == client.get("/v1/review", headers=citizen.headers).json()
+    assert not progress["complete"]
+    review = citizen.say("pata nahi")["review"]
+    assert review["complete"]
+    guidance = citizen.say("Kya officer se attest karana hai?")
+    assert guidance["display_text"].endswith("क्या आप इस डेमो मसौदे को मंज़ूरी देते हैं?")
+    assert "मंज़ूरी देते हैं" in guidance["tts_text"]
+    assert citizen.approve(review).is_success
+    approved = citizen.state()
+    after_approval = citizen.say("Salary slip nahi hai")
+    assert "मंज़ूरी देते हैं" not in after_approval["display_text"]
+    assert citizen.state() == approved
+    assert citizen.download("filled_application").content.startswith(b"%PDF-")
+    citizen.say("मैं बुराड़ी में नहीं रहती, मैं नोएडा में रहती हूँ")
+    assert citizen.state()["jurisdiction_id"] is None
+    assert citizen.download("filled_application").status_code in {404, 409}
+    assert citizen.approve(review).status_code == 409
 
 
 def test_gateway_malformed_envelope_abstains(monkeypatch):

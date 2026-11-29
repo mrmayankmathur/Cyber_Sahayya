@@ -31,6 +31,7 @@ _EXPLAIN = {"explain", "explain please", "what does that mean", "samjhao", "samj
 _PAUSE = {"pause", "stop for now", "wait", "ruko", "ruk jao", "thahro", "रुको", "रुक जाओ", "இடைவேளை", "நிறுத்துங்கள்", "காத்திருங்கள்"}
 _RESUME = {"resume", "continue", "go on", "jaari rakho", "jari rakho", "aage badho", "जारी रखो", "आगे बढ़ो", "தொடருங்கள்", "தொடரவும்"}
 _REVIEW = {"review", "review please", "review karo", "show review", "show progress", "review my application",
+           "show me my summary", "show my summary", "read the summary", "read my summary", "show me the summary",
            "show summary", "summary", "summary sunao", "saaransh", "saransh", "saaransh sunao", "saransh sunao",
            "saaransh bolo", "saransh bolo", "meri progress", "mera form dikhao", "सारांश", "सारांश सुनाओ",
            "सारांश सुनाइए", "मेरा सारांश सुनाइए", "समीक्षा", "रिव्यू", "பரிசீலனை", "சுருக்கம்", "சுருக்கம் காட்டுங்கள்"}
@@ -59,6 +60,39 @@ _CHOOSE_LANGUAGE = {
 
 def _command(text: str) -> str:
     return " ".join(normalize(text).replace(",", " ").strip(" .!?।").split())
+
+
+_QUESTION_WORDS = set((
+    "kya kaun konsa kaunsa kahan kahaan kab kiske kiski kisko kaise kaisa kaisi kyun kyon kitna kitne kitni "
+    "क्या कौन कहाँ कहां कब किस किसका किसकी किसके किससे किसको किसे कैसे कैसा कैसी क्यों क्यूँ कितना कितने कितनी "
+    "என்ன ஏன் எது எந்த எப்போது எப்படி எங்கே எங்கு எத்தனை எவ்வளவு யார் யாரிடம்"
+).split())
+
+
+def _information_request(text: str) -> bool:
+    # STT may omit punctuation. Interrogative grammar is independent of the rule corpus's vocabulary.
+    clean = normalize(text)
+    words = re.sub(r"[.,;:!?।？]", " ", clean).split()
+    if "?" in clean or "？" in clean or _QUESTION_WORDS.intersection(words):
+        return True
+    if re.match(r"(?:who|what|when|where|why|which|how|is|are|was|were|do|does|did|can|could|would|should|must|may|will|if|agar|अगर|यदि)\s", clean):
+        return True
+    if re.search(r"\b(?:tell me|want to know|wondering|can i|do i|should i|must i|will i|would i)\b", clean):
+        return True
+    return any(word.endswith(("வேண்டுமா", "வேணுமா", "லாமா", "கிறதா", "ுமா", "தேவையா", "ணுமா")) for word in words)
+
+
+def direct_request(text: str) -> str:
+    """Keep an explicit request directed to the assistant actionable even when phrased politely."""
+    if re.search(r"\b(?:if|whether|assuming|hypothetically)\b", text, re.IGNORECASE):
+        return text
+    body = re.sub(r"^(?:(?:could|can|would|will) you\s+)?(?:please\s+)?", "", text.strip(), flags=re.IGNORECASE)
+    body = body.rstrip(" ?？.!।")
+    if _command(body) in _REVIEW or re.match(r"^(?:change|correct|update|set|edit)\s+(?:my|the)\s+", body, re.IGNORECASE):
+        return body
+    if re.fullmatch(r"(?:क्या आप (?:मेरा )?सारांश सुना सकते हैं|kya aap (?:mera )?saaransh suna sakte (?:hain|hai))", _command(text)):
+        return "review"
+    return text
 
 
 def yes_no(text: str) -> bool | None:
@@ -192,6 +226,8 @@ def _required(workflow, fields):
 
 
 def _question(workflow, fields, locale, field=None, *, read_value=True) -> dict:
+    if field == "jurisdiction" and not fields.get("service", {}).get("confirmed"):
+        field = "service"
     field = field or _required(workflow, fields)
     if field is None:
         return {"phase": "AWAIT_REVIEW", "field": None, "awaiting_confirmation": None,
@@ -201,19 +237,26 @@ def _question(workflow, fields, locale, field=None, *, read_value=True) -> dict:
     proposed = fields.get(field)
     waiting = None
     text = _wording(spec.question, locale)
-    if read_value and proposed:
+    if read_value and proposed and spec.role != "routing":
         label = _wording(spec.label, locale)
         value = display_value(proposed["value"], locale)
         text = localized(locale, f"{label} — {value}। क्या यह सही है?",
                           f"I recorded {value} for {label}. Is that correct?", f"{label} — {value}. இது சரியா?")
-        waiting = field
-    elif field in {"service", "jurisdiction"}:
         waiting = field
     return {"phase": "COLLECT", "field": field, "awaiting_confirmation": waiting, "previous_question": text}
 
 
 def _result(action, patch, ctx, locale, prefix=""):
     return Plan(patch, ctx, locale, action, " ".join(part for part in (prefix, ctx["previous_question"]) if part))
+
+
+def refreshed_intake_context(workflow, fields, context, locale):
+    """Replace a saved yes/no prompt from older clients with the open discovery question."""
+    waiting = context.get("awaiting_confirmation")
+    if (context.get("phase") == "COLLECT" and waiting in {"service", "jurisdiction"}
+            and not fields.get(waiting, {}).get("confirmed")):
+        return _question(workflow, fields, locale, read_value=False)
+    return None
 
 
 def _new_record(workflow, field, value, *, confirmed=False) -> dict:
@@ -227,16 +270,70 @@ def _edit(workflow, fields, field, locale):
     return _result("request_edit", patch, ctx, locale)
 
 
-def _service_choice(field, text, workflow):
-    clean = normalize(text).strip(" .।")
-    if field == "service" and clean in {
-        "income certificate", "income_certificate", "aay pramaan patra", "aay praman patra", "आय प्रमाण पत्र", "வருமானச் சான்றிதழ்", "வருமான சான்றிதழ்",
-    }:
-        return workflow.service_id
-    if field == "jurisdiction" and clean in {
-        "burari", "burari north delhi", "burari, north delhi", "delhi.north.burari", "बुराड़ी", "बुरारी", "புராரி", "புராரி வடக்கு டெல்லி",
-    }:
-        return workflow.jurisdiction_id
+def _discover_route(workflow: Workflow, fields: dict, text: str) -> dict:
+    """Resolve a stated service and residential area without treating a keyword mention as consent."""
+    service_selected = fields.get("service", {}).get("confirmed")
+    area_selected = fields.get("jurisdiction", {}).get("confirmed")
+    if service_selected and area_selected:
+        return {}
+    clean = normalize(text).strip(" .!?।")
+    if re.search(r"\b(?:not|never|don't|or|ya|nahi[n]?|nhi|nahin|maybe)\b|(?:^|[\s,])(?:नहीं|नही|या|शायद|இல்லை|அல்லது)(?:$|[\s,])", clean):
+        return {}
+    if re.match(r"(?:do|does|did|is|was|what|which|where|how|why|kya|क्या|कैसे|कहाँ)(?:\s|$)", clean):
+        return {}
+    service_aliases = "|".join(re.escape(normalize(s)) for s in workflow.intake_aliases.service)
+    area_aliases = "|".join(re.escape(normalize(s)) for s in workflow.intake_aliases.jurisdiction)
+    # Match whole expressions, including Indic combining marks which regex \b splits.
+    service_pattern = rf"(?<![^\s,])(?:{service_aliases})(?=$|[\s,.!?।])"
+    area = rf"(?:{area_aliases})(?=$|[\s,.!?।]|யில்|யிலிருந்து)"
+    division = r"(?:north delhi|delhi|दिल्ली|उत्तर दिल्ली|उत्तरी दिल्ली|தில்லி|டெல்லி|வடக்கு டெல்லி)"
+    bare_area = rf"(?:{division}[\s,]+)?{area}(?:[\s,]+{division})?"
+    named_together = re.fullmatch(rf"{service_pattern}(?:\s*,\s*|\s+(?:for|in)\s+){bare_area}", clean)
+    service = re.search(service_pattern, clean)
+    patch = {}
+    if service and not service_selected:
+        before, after = clean[:service.start()].strip(), clean[service.end():].strip()
+        request_before = re.search(r"(?:\b(?:need|want|get|apply for|prepare|make|seeking|help with)(?: an?| my| the)?|(?:मुझे|हमें|mujhe|humein))$", before)
+        request_after = re.match(r"(?:ban[aw]+n[ai]|banwa do|chahiye|ke liye apply|बन[व]?ाना|बनवा दो|चाहिए|का आवेदन|के लिए आवेदन|வேண்டும்|தேவை|விண்ணப்பிக்க|please|for my|for a scholarship)(?:$|[\s,.!?।])", after)
+        other_certificate = re.search(r"\bcertificate\b|pram[a]+n patr|प्रमाण\s*पत्र|சான்றிதழ்", before + " " + after)
+        if not other_certificate and ((not before and not after) or request_before or request_after or named_together):
+            patch["service"] = _new_record(workflow, "service", workflow.service_id, confirmed=True)
+
+    if not (patch or service_selected) or area_selected or not workflow.demo_fields["jurisdiction"].required:
+        return patch
+    residence = rf"\b(?:i(?:'m| am) from|i live in|i reside in|my locality is|i stay in)\s+{bare_area}(?=$|\s+and\b|[,.;!?]\s*(?:$|i\b|and\b|mujhe\b|मुझे))"
+    hindi = rf"{area}\s+(?:mein|me|में|से|se)\s+(?:(?:reht[ai]|raht[ai]|रहत[ाी])\s+)?(?:hu[n]?|hoo[n]?|हूँ|हूं)(?=$|[\s,.!?।])"
+    tamil = rf"{area}(?:யில்|யிலிருந்து| இல்)\s*(?:வசிக்கிறேன்|இருக்கிறேன்|வருகிறேன்|வந்தேன்)"
+    if named_together or re.fullmatch(bare_area, clean) or any(re.search(pattern, clean) for pattern in (residence, hindi, tamil)):
+        patch["jurisdiction"] = _new_record(workflow, "jurisdiction", workflow.jurisdiction_id, confirmed=True)
+    return patch
+
+
+def _withdrawn_route(workflow, fields, text):
+    clean = normalize(text).strip(" .!?।")
+    old, replacement = correction_parts(text)
+    for key in ("jurisdiction", "service"):
+        if not fields.get(key, {}).get("confirmed"):
+            continue
+        aliases = [normalize(name) for name in getattr(workflow.intake_aliases, key)]
+        if replacement and normalize(old).strip(" .,।") in aliases:
+            return key
+        name = "(?:" + "|".join(map(re.escape, aliases)) + ")"
+        negative = r"(?:nahi[n]?|nhi|नहीं|नही)(?=$|[\s,.।])"
+        if key == "jurisdiction":
+            patterns = (
+                rf"\bi (?:do not|don't|no longer) (?:live|reside|stay) in {name}(?=$|[\s,.])",
+                rf"^i (?:live in|reside in|stay in|am from) .+?[,]?\s+not (?:in |from )?{name}$",
+                rf"^(?:(?:main|mai|mein|मैं|हम|hum)\s+)?{name}\s+(?:mein|me|se|में|से)\s+{negative}",
+            )
+        else:
+            patterns = (
+                rf"^(?:mujhe|humein|मुझे|हमें)\s+{name}\s+{negative}",
+                rf"\bi (?:do not|don't|no longer) (?:need|want) (?:an? |the )?{name}(?=$|[\s,.])",
+                rf"^i (?:need|want|am applying for) .+?[,]?\s+not (?:an? |the )?{name}$",
+            )
+        if any(re.search(pattern, clean) for pattern in patterns):
+            return key
     return None
 
 
@@ -304,7 +401,7 @@ def _values(workflow, fields, context, original, proposal):
         return {}, None
     # "Proof nahi hai" reports a document status; its negation is part of the answer.
     answer = original if target == "document_availability" else replacement
-    value = _service_choice(target, answer, workflow) or field_value(target, answer)
+    value = field_value(target, answer)
     if old and target in {"address", "applicant_name"} and value and target in fields:
         previous = str(fields[target]["value"])
         old_span = field_value(target, old)
@@ -359,6 +456,7 @@ def _after_answer(workflow, fields, patch, target, locale):
 def plan_turn(workflow: Workflow, fields: dict, context: dict, locale: str | None,
               text: str, proposal: object | None = None) -> Plan:
     """A turn proposes field patches; the caller binds decisions to a locked, current session."""
+    text = direct_request(text)
     command = _command(text)
     if selected := explicit_locale(command):
         field = context.get("field") or context.get("awaiting_confirmation")
@@ -373,6 +471,8 @@ def plan_turn(workflow: Workflow, fields: dict, context: dict, locale: str | Non
         return Plan({}, context, None, "choose_language", _LANG_PROMPT)
 
     phase = context.get("phase")
+    if normalized_context := refreshed_intake_context(workflow, fields, context, locale):
+        context = normalized_context
     question = context.get("previous_question") or _question(workflow, fields, locale)["previous_question"]
     waiting = context.get("awaiting_confirmation")
     current = context.get("field") or (waiting if waiting in workflow.demo_fields else None) or _required(workflow, fields)
@@ -399,6 +499,11 @@ def plan_turn(workflow: Workflow, fields: dict, context: dict, locale: str | Non
         return _result("resume", {}, _question(workflow, fields, locale), locale)
     if command in _REVIEW or (phase == "AWAIT_REVIEW" and command in _YES):
         return Plan({}, context, locale, "review", question)
+    if _information_request(text):
+        message = localized(locale, "इस सवाल का जवाब मैं अभी पक्का नहीं बता सकता।",
+                            "I don't have a verified answer to that question.",
+                            "இந்தக் கேள்விக்கு உறுதியான பதில் இப்போது என்னிடம் இல்லை.")
+        return Plan({}, context, locale, "unanswered_question", f"{message} {question}")
     if command in _APPROVE or (phase == "REVIEW" and waiting == "final_approval" and command in _YES):
         if phase == "REVIEW" and waiting == "final_approval":
             return Plan({}, context, locale, "approve", localized(locale, "आपने मसौदे को मंज़ूरी दी।", "You approved the draft.", "நீங்கள் வரைவுக்கு ஒப்புதல் அளித்துள்ளீர்கள்."))
@@ -406,7 +511,7 @@ def plan_turn(workflow: Workflow, fields: dict, context: dict, locale: str | Non
             locale, "पहले सभी ज़रूरी जानकारियों की पुष्टि करें और आख़िरी सारांश देखें।",
             "Confirm the required entries and review the final summary before approving.", "முதலில் தேவையான விவரங்களை உறுதிசெய்து இறுதிச் சுருக்கத்தைச் சரிபாருங்கள்.",
         ))
-    if command in _PROFILE:
+    if command in _PROFILE and fields.get("service", {}).get("confirmed") and fields.get("jurisdiction", {}).get("confirmed"):
         return _profile(workflow, fields, locale)
     if edit := requested_edit(command):
         return _edit(workflow, fields, edit, locale)
@@ -430,17 +535,29 @@ def plan_turn(workflow: Workflow, fields: dict, context: dict, locale: str | Non
                 record = _new_record(workflow, waiting, context["candidate_name"], confirmed=True)
             elif waiting in fields:
                 record = {**fields[waiting], "confirmed": True}
-            elif waiting in {"service", "jurisdiction"}:
-                value = workflow.service_id if waiting == "service" else workflow.jurisdiction_id
-                record = _new_record(workflow, waiting, value, confirmed=True)
             else:
                 return Plan({}, context, locale, "clarify", question)
             patch = {waiting: record}
             return _result("field_confirmed", patch, _question(workflow, fields | patch, locale), locale)
-        return Plan({}, context, locale, "clarify", question)
+        return Plan({}, context, locale, "clarify_intake" if current in {"service", "jurisdiction"} else "clarify", question)
 
+    if revoked := _withdrawn_route(workflow, fields, text):
+        return _edit(workflow, fields, revoked, locale)
+    if route := _discover_route(workflow, fields, text):
+        return _result("field_recorded", route, _question(workflow, fields | route, locale), locale)
     patch, target = _values(workflow, fields, context, text, proposal)
+    # Before a service is named, keep volunteered income but don't map an ambiguous goal to a form field.
+    if current == "service" and target not in {AMOUNT, ANNUAL}:
+        patch = {}
     if not patch:
+        if current in {"service", "jurisdiction"}:
+            if current == "service":
+                hint = localized(locale, "इस डेमो में आय प्रमाण पत्र का मसौदा तैयार हो सकता है।",
+                                 "This demo can prepare an income certificate draft.", "இந்த மாதிரியில் வருமானச் சான்றிதழ் வரைவைத் தயாரிக்கலாம்.")
+            else:
+                hint = localized(locale, "इस डेमो में बुराड़ी का आवेदन उपलब्ध है।",
+                                 "This demo currently covers Burari.", "இந்த மாதிரி இப்போது புராரி பகுதிக்கு உள்ளது.")
+            return _result("clarify_intake", {}, _question(workflow, fields, locale, current), locale, hint)
         # Speech transcripts often lowercase names. Ask before assigning an ambiguous short
         # phrase to a citizen's identity; a mistaken or unrelated phrase never edits the form.
         if (current == "applicant_name" and not waiting and re.fullmatch(r"[a-z]+(?: [a-z]+){0,3}", text)
